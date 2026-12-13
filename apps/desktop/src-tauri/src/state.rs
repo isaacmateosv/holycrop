@@ -80,6 +80,8 @@ pub struct AppSettings {
     pub ffmpeg_source: FfmpegSource,
     /// Check for Holy Crop updates when the app starts.
     pub auto_update_check: bool,
+    /// Control+Option+1…6 cue cast members while another app is in front.
+    pub global_cast_keys: bool,
 }
 
 impl Default for AppSettings {
@@ -95,6 +97,7 @@ impl Default for AppSettings {
             keep_awake: true,
             ffmpeg_source: FfmpegSource::Bundled,
             auto_update_check: true,
+            global_cast_keys: false,
         }
     }
 }

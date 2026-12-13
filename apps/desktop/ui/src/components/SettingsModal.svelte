@@ -41,6 +41,14 @@
         checked={s.autoUpdateCheck}
         onchange={(v) => studio.saveSettings({ autoUpdateCheck: v })}
       />
+      <Toggle
+        label="Cast keys work in other apps"
+        hint={navigator.userAgent.includes("Mac")
+          ? "Control-Option-1…6 switch the cast member on screen while OBS or another app is in front."
+          : "Ctrl+Alt+1…6 switch the cast member on screen while OBS or another app is in front."}
+        checked={s.globalCastKeys}
+        onchange={(v) => studio.saveSettings({ globalCastKeys: v })}
+      />
     </section>
 
     <section class="space-y-2">

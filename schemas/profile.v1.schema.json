@@ -60,6 +60,62 @@
         }
       ]
     },
+    "CastSettings": {
+      "description": "Cast behaviour (persisted in profiles).",
+      "properties": {
+        "activityDwellMs": {
+          "default": 1500,
+          "description": "…for this long to take over.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "activityMargin": {
+          "default": 2.0,
+          "description": "Activity policy: a member must be this many times more active than the one on screen…",
+          "format": "float",
+          "type": "number"
+        },
+        "cutDistance": {
+          "default": 0.6000000238418579,
+          "description": "Switching to someone further away than this fraction of the Red Zone width cuts\ninstead of panning (`1.0` always pans).",
+          "format": "float",
+          "type": "number"
+        },
+        "manualHoldMs": {
+          "default": 8000,
+          "description": "A manual cue pauses automatic switching for this long.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "members": {
+          "default": [],
+          "description": "Saved member names in priority order; they start each session as empty slots that\nshift-clicks fill.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "policy": {
+          "$ref": "#/$defs/SwitchPolicy",
+          "default": "director"
+        },
+        "returnAfterMs": {
+          "default": 4000,
+          "description": "Activity policy: return to member 1 after this long without a clearly more active\nmember.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "twoShot": {
+          "default": true,
+          "description": "Frame two members together when both fit in the vertical crop.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "ColorLock": {
       "description": "Outfit-colour lock.",
       "properties": {
@@ -517,6 +573,19 @@
           "$ref": "#/$defs/AutoStrategy",
           "default": "balanced"
         },
+        "cast": {
+          "$ref": "#/$defs/CastSettings",
+          "default": {
+            "activityDwellMs": 1500,
+            "activityMargin": 2.0,
+            "cutDistance": 0.6000000238418579,
+            "manualHoldMs": 8000,
+            "members": [],
+            "policy": "director",
+            "returnAfterMs": 4000,
+            "twoShot": true
+          }
+        },
         "colorLock": {
           "anyOf": [
             {
@@ -565,6 +634,26 @@
         }
       },
       "type": "object"
+    },
+    "SwitchPolicy": {
+      "description": "How the cast switches between its members.",
+      "oneOf": [
+        {
+          "const": "director",
+          "description": "Only cues (number keys, chips, clicks) change who is followed.",
+          "type": "string"
+        },
+        {
+          "const": "priority",
+          "description": "Follow the highest-priority member on stage; when they leave, the next one.",
+          "type": "string"
+        },
+        {
+          "const": "activity",
+          "description": "Follow member 1 unless another member is clearly more active (a solo, a speaker\ngesturing, a spotlight); return to member 1 once things calm down.",
+          "type": "string"
+        }
+      ]
     },
     "TrackerSettings": {
       "description": "Tracker settings (persisted in profiles).",
@@ -705,6 +794,16 @@
       "$ref": "#/$defs/SubjectSettings",
       "default": {
         "autoStrategy": "balanced",
+        "cast": {
+          "activityDwellMs": 1500,
+          "activityMargin": 2.0,
+          "cutDistance": 0.6000000238418579,
+          "manualHoldMs": 8000,
+          "members": [],
+          "policy": "director",
+          "returnAfterMs": 4000,
+          "twoShot": true
+        },
         "colorLock": null,
         "fallback": {
           "action": "returnToCenter",

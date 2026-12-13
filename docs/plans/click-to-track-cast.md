@@ -39,7 +39,7 @@ activity. No tool modes and no settings are needed for the basic case.
 **Done when** a first-time user locks onto someone without reading anything; covered by the
 existing selector tests plus a UI hit-test unit test.
 
-## Milestone 2: the cast — implemented (profile persistence and global shortcuts still open)
+## Milestone 2: the cast — implemented
 
 A *cast* is an ordered list of up to 6 people picked by clicking (shift-click or a "+" on the
 hover tag adds; a plain click still means "follow only this one").
@@ -71,7 +71,7 @@ pub struct Cast { members: Vec<CastMember>, active: u8, policy: SwitchPolicy }
 * Number keys `1`–`6` cue a member while the app is focused; global shortcuts (Tauri
   global-shortcut plugin, opt-in) let an operator cue from inside OBS.
 
-## Milestone 3: switching policies
+## Milestone 3: switching policies — implemented
 
 `SwitchPolicy` (Pro mode, with a one-line choice in Simple mode):
 

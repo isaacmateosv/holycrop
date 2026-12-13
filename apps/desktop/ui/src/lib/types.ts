@@ -93,6 +93,21 @@ export interface SubjectSettings {
   switchMargin: number;
   switchDwellMs: number;
   fallback: FallbackSettings;
+  cast: CastSettings;
+}
+
+export type SwitchPolicy = "director" | "priority" | "activity";
+
+export interface CastSettings {
+  policy: SwitchPolicy;
+  /** Saved member names in priority order. */
+  members: string[];
+  activityMargin: number;
+  activityDwellMs: number;
+  returnAfterMs: number;
+  manualHoldMs: number;
+  cutDistance: number;
+  twoShot: boolean;
 }
 
 export interface GimbalParams {
@@ -204,6 +219,8 @@ export interface CastMemberState {
   trackId: number | null;
   visible: boolean;
   active: boolean;
+  placeholder: boolean;
+  activity: number;
 }
 
 export interface AimPoint {
@@ -479,6 +496,7 @@ export interface AppSettings {
   keepAwake: boolean;
   ffmpegSource: FfmpegSource;
   autoUpdateCheck: boolean;
+  globalCastKeys: boolean;
 }
 
 export interface BuildInfo {

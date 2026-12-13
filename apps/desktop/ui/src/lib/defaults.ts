@@ -36,6 +36,16 @@ export const DEFAULT_PROFILE: Profile = {
     switchMargin: 1.35,
     switchDwellMs: 600,
     fallback: { holdMs: 2000, action: "returnToCenter", home: null },
+    cast: {
+      policy: "director",
+      members: [],
+      activityMargin: 2,
+      activityDwellMs: 1500,
+      returnAfterMs: 4000,
+      manualHoldMs: 8000,
+      cutDistance: 0.6,
+      twoShot: true,
+    },
   },
   gimbal: {
     deadzone: 0.06,
@@ -71,6 +81,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   keepAwake: true,
   ffmpegSource: "bundled",
   autoUpdateCheck: true,
+  globalCastKeys: false,
 };
 
 export const DEFAULT_PRESETS: PresetInfo[] = [

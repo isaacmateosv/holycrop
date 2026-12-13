@@ -521,8 +521,11 @@ class Studio {
         case "recenter":
         case "lockColor":
         case "pickColorAt":
+          this.pickedPerson = false;
+          break;
         case "castClear":
           this.pickedPerson = false;
+          this.updateProfile((p) => (p.subject.cast.members = []));
           break;
         default:
           break;

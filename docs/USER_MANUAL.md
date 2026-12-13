@@ -24,8 +24,22 @@ at a time or overnight in a batch.
    **Auto** to go back to automatic. **Several people?** Shift-click each of them to build a
    *cast* (up to 6). Numbered chips appear under the picture: press **1**–**6** or click a chip
    to switch the shot to that person, double-click a chip to name it ("Pastor", "Drums"), drag
-   chips to change their order, and × removes someone. If the person on screen leaves and the
-   fallback is *Switch to next subject*, the highest cast member still on stage takes over. For
+   chips to change their order, and × removes someone. The switch next to the chips picks how
+   the shot moves between them:
+   * **Manual**: only your number keys and clicks switch.
+   * **Priority**: member 1 whenever they are on stage; when they step away, the next one.
+   * **Auto**: member 1 (your frontman or main speaker) unless someone else is clearly more
+     active — a drum or guitar solo, a speaker gesturing, the person the spotlight is on, someone
+     stepping forward — for a moment; back to member 1 when it calms down. A small meter on each
+     chip shows the activity Holy Crop sees. Pressing a number key always wins and pauses Auto
+     for a few seconds.
+
+   Switching to someone across the stage cuts instead of panning, and two members standing
+   close together share the shot. The cast's names and order are saved with the profile, so next
+   week you only Shift-click each person again (they fill the saved names in order). In
+   **Settings → Cast keys work in other apps**, Control-Option-1…6 (Ctrl+Alt on Windows/Linux)
+   switch the cast even while OBS is in front. Everything works from the picture alone; no
+   microphone is needed. For
    long events, **Outfit** (Pick Outfit Color) follows a
    clothing colour instead, and **Center** (Reset to Center) glides back to the middle.
 5. **Go.** For live sources click **Start Live Output (OBS)**; for files and online videos click

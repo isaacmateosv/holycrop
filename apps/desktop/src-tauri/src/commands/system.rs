@@ -179,11 +179,13 @@ pub fn get_settings(state: State<'_, AppState>) -> AppSettings {
 
 #[tauri::command]
 pub fn save_settings(
+    app: AppHandle,
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> CommandResult<AppSettings> {
     *lock(&state.settings) = settings.clone();
     state.save_settings()?;
+    crate::shortcuts::apply(&app, settings.global_cast_keys);
     Ok(settings)
 }
 

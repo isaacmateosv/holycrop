@@ -15,7 +15,7 @@ use std::time::Duration;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::cast::{Cast, CastMemberState, CastView, Reid};
+use crate::cast::{Cast, CastMemberState, CastView, MAX_CAST, MAX_LABEL, Reid, mean_luma};
 use crate::color::{AppearanceSignature, HsvRange, color_ratio, sample_hsv, torso_region};
 use crate::detect::BBox;
 use crate::frame::Frame;
@@ -87,6 +87,85 @@ impl Default for FallbackSettings {
     }
 }
 
+/// How the cast switches between its members.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SwitchPolicy {
+    /// Only cues (number keys, chips, clicks) change who is followed.
+    #[default]
+    Director,
+    /// Follow the highest-priority member on stage; when they leave, the next one.
+    Priority,
+    /// Follow member 1 unless another member is clearly more active (a solo, a speaker
+    /// gesturing, a spotlight); return to member 1 once things calm down.
+    Activity,
+}
+
+/// Cast behaviour (persisted in profiles).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CastSettings {
+    pub policy: SwitchPolicy,
+    /// Saved member names in priority order; they start each session as empty slots that
+    /// shift-clicks fill.
+    pub members: Vec<String>,
+    /// Activity policy: a member must be this many times more active than the one on screen…
+    pub activity_margin: f32,
+    /// …for this long to take over.
+    pub activity_dwell_ms: u32,
+    /// Activity policy: return to member 1 after this long without a clearly more active
+    /// member.
+    pub return_after_ms: u32,
+    /// A manual cue pauses automatic switching for this long.
+    pub manual_hold_ms: u32,
+    /// Switching to someone further away than this fraction of the Red Zone width cuts
+    /// instead of panning (`1.0` always pans).
+    pub cut_distance: f32,
+    /// Frame two members together when both fit in the vertical crop.
+    pub two_shot: bool,
+}
+
+impl Default for CastSettings {
+    fn default() -> Self {
+        Self {
+            policy: SwitchPolicy::Director,
+            members: Vec::new(),
+            activity_margin: 2.0,
+            activity_dwell_ms: 1500,
+            return_after_ms: 4000,
+            manual_hold_ms: 8000,
+            cut_distance: 0.6,
+            two_shot: true,
+        }
+    }
+}
+
+impl CastSettings {
+    /// Copy with tunables clamped into their supported ranges.
+    #[must_use]
+    pub fn sanitized(mut self) -> Self {
+        let finite = |v: f32, fallback: f32| if v.is_finite() { v } else { fallback };
+        self.members = self
+            .members
+            .iter()
+            .map(|m| m.trim().chars().take(MAX_LABEL).collect::<String>())
+            .filter(|m| !m.is_empty())
+            .take(MAX_CAST)
+            .collect();
+        self.activity_margin = finite(self.activity_margin, 2.0).clamp(1.1, 10.0);
+        self.activity_dwell_ms = self.activity_dwell_ms.clamp(200, 20_000);
+        self.return_after_ms = self.return_after_ms.clamp(500, 60_000);
+        self.manual_hold_ms = self.manual_hold_ms.min(120_000);
+        self.cut_distance = finite(self.cut_distance, 0.6).clamp(0.1, 1.0);
+        self
+    }
+}
+
+/// Below this activity a member counts as still (noise floor of the motion measure).
+const ACTIVITY_FLOOR: f32 = 0.03;
+/// Two-shot: both people must fit in this share of the crop width.
+const TWO_SHOT_FILL: f32 = 0.85;
+
 /// Subject-lock settings (persisted in profiles).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
@@ -103,6 +182,7 @@ pub struct SubjectSettings {
     /// …continuously for this long.
     pub switch_dwell_ms: u32,
     pub fallback: FallbackSettings,
+    pub cast: CastSettings,
 }
 
 impl Default for SubjectSettings {
@@ -115,6 +195,7 @@ impl Default for SubjectSettings {
             switch_margin: 1.35,
             switch_dwell_ms: 600,
             fallback: FallbackSettings::default(),
+            cast: CastSettings::default(),
         }
     }
 }
@@ -226,6 +307,16 @@ pub struct SubjectSelector {
     pending: Vec<LockCommand>,
     ever_locked: bool,
     cast: Cast,
+    /// Automatic cast switching is paused until then (after a manual cue).
+    manual_until: Option<Duration>,
+    /// A member about to take over by policy, and since when.
+    policy_challenger: Option<(usize, Duration)>,
+    /// Since when the active member has been no more active than member 1.
+    calm_since: Option<Duration>,
+    /// Aim x before a cast switch, to decide between a cut and a pan.
+    switch_from: Option<f64>,
+    /// Pan distance (pixels) beyond which a cast switch cuts.
+    cut_px: f64,
 }
 
 impl std::fmt::Debug for SubjectSelector {
@@ -240,6 +331,7 @@ impl std::fmt::Debug for SubjectSelector {
 impl SubjectSelector {
     pub fn new(settings: SubjectSettings) -> Self {
         let mode = settings.color_lock.map_or(LockMode::Auto, LockMode::Color);
+        let cast = Cast::from_labels(&settings.cast.members);
         Self {
             settings,
             mode,
@@ -252,7 +344,12 @@ impl SubjectSelector {
             recenter_until: None,
             pending: Vec::new(),
             ever_locked: false,
-            cast: Cast::default(),
+            cast,
+            manual_until: None,
+            policy_challenger: None,
+            calm_since: None,
+            switch_from: None,
+            cut_px: f64::INFINITY,
         }
     }
 
@@ -266,6 +363,12 @@ impl SubjectSelector {
             && !matches!(self.mode, LockMode::Track { .. } | LockMode::Cast)
         {
             self.mode = LockMode::Color(lock);
+        }
+        if !self.cast.has_people() && settings.cast.members != self.cast.labels() {
+            self.cast = Cast::from_labels(&settings.cast.members);
+            if matches!(self.mode, LockMode::Cast) {
+                self.mode = LockMode::Auto;
+            }
         }
         self.settings = settings;
     }
@@ -330,13 +433,19 @@ impl SubjectSelector {
             })
             .collect();
 
-        if !self.cast.is_empty() {
+        self.cut_px = f64::from(self.settings.cast.cut_distance) * f64::from(geometry.red.width);
+        if self.cast.has_people() {
             let views = cast_views(&visible);
             let reid = self.reid();
             let after_cut = self.cut_snap_until.is_some();
-            self.cast.refresh(frame, &views, reid, after_cut, pts);
+            let zone_luma = mean_luma(frame, geometry.red);
+            self.cast
+                .refresh(frame, &views, reid, after_cut, zone_luma, pts);
         }
         let notice = self.apply_commands(frame, &visible, geometry);
+        if matches!(self.mode, LockMode::Cast) {
+            self.apply_policy(pts);
+        }
         let chosen = match self.mode.clone() {
             LockMode::Cast => self.follow_cast(&visible),
             LockMode::Track { id, signature } => {
@@ -347,9 +456,152 @@ impl SubjectSelector {
         };
 
         match chosen {
-            Some(candidate) => self.locked_decision(&candidate, pts, notice),
+            Some(candidate) => {
+                let partner = self.two_shot_partner(&visible, &candidate, geometry);
+                let mut decision = self.locked_decision(&candidate, pts, notice);
+                if let Some(partner) = partner {
+                    let both = union(candidate.bbox, partner);
+                    let (cx, cy) = both.center();
+                    decision.aim.x = f64::from(cx);
+                    decision.aim.y = f64::from(cy);
+                    self.last_target_aim = Some(decision.aim);
+                }
+                decision
+            }
             None => self.fallback_decision(&visible, geometry, pts, notice),
         }
+    }
+
+    /// Switches the active cast member according to the policy (unless a manual cue holds).
+    fn apply_policy(&mut self, pts: Duration) {
+        let policy = self.settings.cast.policy;
+        if policy == SwitchPolicy::Director
+            || self.manual_until.is_some_and(|until| pts < until)
+            || !self.cast.has_people()
+        {
+            self.policy_challenger = None;
+            self.calm_since = None;
+            return;
+        }
+        let Some(active) = self.cast.active() else {
+            if let Some(first) = self.cast.first_visible() {
+                self.switch_cast(first, pts, false);
+            }
+            return;
+        };
+        let hold = Duration::from_millis(u64::from(self.settings.fallback.hold_ms));
+        let dwell = Duration::from_millis(u64::from(self.settings.cast.activity_dwell_ms));
+
+        // The active member left: hand over once the hold time has passed.
+        if !self.cast.is_visible(active) {
+            let gone_for = self
+                .cast
+                .last_seen(active)
+                .map_or(hold, |seen| pts.saturating_sub(seen));
+            if gone_for >= hold {
+                let next = match policy {
+                    SwitchPolicy::Activity => self
+                        .most_active_visible()
+                        .or_else(|| self.cast.first_visible()),
+                    _ => self.cast.first_visible(),
+                };
+                if let Some(next) = next {
+                    self.switch_cast(next, pts, false);
+                }
+            }
+            return;
+        }
+
+        let wanted = match policy {
+            SwitchPolicy::Director => return,
+            SwitchPolicy::Priority => self.cast.first_visible().filter(|&i| i < active),
+            SwitchPolicy::Activity => self.activity_choice(active, pts),
+        };
+        match wanted {
+            Some(index) if index != active => {
+                let since = match self.policy_challenger {
+                    Some((i, since)) if i == index => since,
+                    _ => {
+                        self.policy_challenger = Some((index, pts));
+                        pts
+                    }
+                };
+                let needed = if policy == SwitchPolicy::Activity && index == 0 {
+                    Duration::ZERO // the return delay already elapsed in activity_choice
+                } else {
+                    dwell
+                };
+                if pts.saturating_sub(since) >= needed {
+                    self.switch_cast(index, pts, false);
+                }
+            }
+            _ => self.policy_challenger = None,
+        }
+    }
+
+    /// Activity policy: who should be on screen now, given the active member.
+    fn activity_choice(&mut self, active: usize, pts: Duration) -> Option<usize> {
+        let margin = self.settings.cast.activity_margin;
+        let level = |i: usize| self.cast.activity(i).max(ACTIVITY_FLOOR);
+        // A clearly more active member takes over.
+        let challenger = self
+            .cast
+            .visible_indexes()
+            .filter(|&i| i != active)
+            .filter(|&i| self.cast.activity(i) > margin * level(active))
+            .max_by(|&a, &b| self.cast.activity(a).total_cmp(&self.cast.activity(b)));
+        if challenger.is_some() {
+            self.calm_since = None;
+            return challenger;
+        }
+        // Back to member 1 once the active member is no longer clearly more active than them.
+        if active != 0 && self.cast.is_visible(0) {
+            if self.cast.activity(active) > margin * level(0) {
+                self.calm_since = None;
+                return None;
+            }
+            let since = *self.calm_since.get_or_insert(pts);
+            let wait = Duration::from_millis(u64::from(self.settings.cast.return_after_ms));
+            if pts.saturating_sub(since) >= wait {
+                self.calm_since = None;
+                return Some(0);
+            }
+            return None;
+        }
+        self.calm_since = None;
+        None
+    }
+
+    fn most_active_visible(&self) -> Option<usize> {
+        self.cast
+            .visible_indexes()
+            .filter(|&i| self.cast.activity(i) >= ACTIVITY_FLOOR)
+            .max_by(|&a, &b| self.cast.activity(a).total_cmp(&self.cast.activity(b)))
+    }
+
+    /// The next-priority visible member who fits in the crop together with `candidate`.
+    fn two_shot_partner(
+        &self,
+        visible: &[Candidate<'_>],
+        candidate: &Candidate<'_>,
+        geometry: &ViewportGeometry,
+    ) -> Option<BBox> {
+        if !self.settings.cast.two_shot || !matches!(self.mode, LockMode::Cast) {
+            return None;
+        }
+        let active = self.cast.active()?;
+        let max_w = geometry.crop.width as f32 * TWO_SHOT_FILL;
+        let max_h = geometry.crop.height as f32;
+        self.cast
+            .visible_indexes()
+            .filter(|&i| i != active)
+            .filter_map(|i| self.cast.visible_track(i))
+            .filter_map(|id| visible.iter().find(|c| c.track.id == id))
+            .map(|c| c.bbox)
+            .find(|&other| {
+                let both = union(candidate.bbox, other);
+                both.width() <= max_w && both.height() <= max_h
+            })
     }
 
     fn apply_commands(
@@ -409,14 +661,14 @@ impl SubjectSelector {
                             self.release_to_auto();
                         } else if was_active {
                             let next = self.cast.first_visible().unwrap_or(0);
-                            self.cue(next);
+                            self.cue(next, frame.pts());
                         }
                     }
                 }
                 LockCommand::CastCue { slot } => {
                     let index = usize::from(slot.max(1) - 1);
                     if index < self.cast.len() {
-                        self.cue(index);
+                        self.cue(index, frame.pts());
                     } else {
                         notice = Some(format!("Nobody is in slot {slot}"));
                     }
@@ -457,7 +709,7 @@ impl SubjectSelector {
     /// A click on a person: cue them if they are in the cast, else follow just them.
     fn follow_person(&mut self, frame: &Frame, candidate: &Candidate<'_>) {
         match self.cast.index_of(candidate.track.id) {
-            Some(index) => self.cue(index),
+            Some(index) => self.cue(index, frame.pts()),
             None => {
                 self.cast.set_active(None);
                 self.lock_track(frame, candidate);
@@ -465,12 +717,26 @@ impl SubjectSelector {
         }
     }
 
-    /// Follows cast member `index`.
-    fn cue(&mut self, index: usize) {
+    /// Follows cast member `index` because the operator asked for it (pauses the policy).
+    fn cue(&mut self, index: usize, pts: Duration) {
+        self.manual_until =
+            Some(pts + Duration::from_millis(u64::from(self.settings.cast.manual_hold_ms)));
+        self.switch_cast(index, pts, true);
+    }
+
+    /// Makes cast member `index` the one on screen.
+    fn switch_cast(&mut self, index: usize, _pts: Duration, manual: bool) {
+        let changed = self.cast.active() != Some(index) || !matches!(self.mode, LockMode::Cast);
+        if changed {
+            self.switch_from = self.last_target_aim.map(|aim| aim.x);
+            tracing::debug!(member = index + 1, manual, "cast switch");
+        }
         self.mode = LockMode::Cast;
         self.cast.set_active(Some(index));
         self.current = self.cast.visible_track(index);
         self.challenger = None;
+        self.policy_challenger = None;
+        self.calm_since = None;
         self.recenter_until = None;
     }
 
@@ -481,21 +747,21 @@ impl SubjectSelector {
             return Some(format!("Person #{id} is not visible in the Red Zone"));
         };
         let pts = frame.pts();
-        if self.cast.is_empty()
+        if !self.cast.has_people()
             && let LockMode::Track {
                 id: followed,
                 signature,
             } = self.mode.clone()
             && followed != id
-            && let Some(index) = self.cast.add_known(followed, signature.map(|s| *s), pts)
+            && let Ok(index) = self.cast.place(followed, signature.map(|s| *s), pts)
         {
-            self.cue(index);
+            self.cue(index, frame.pts());
         }
         let view = cast_views(std::slice::from_ref(c))[0];
         match self.cast.add(frame, &view, pts) {
             Ok(index) => {
                 if !matches!(self.mode, LockMode::Cast) {
-                    self.cue(index);
+                    self.cue(index, frame.pts());
                 }
                 None
             }
@@ -731,7 +997,12 @@ impl SubjectSelector {
             vy,
             glide: false,
         };
-        let snap = self.cut_snap_until.is_some_and(|until| pts <= until);
+        // A cast switch across the stage cuts instead of panning.
+        let far_switch = self
+            .switch_from
+            .take()
+            .is_some_and(|from| (f64::from(cx) - from).abs() > self.cut_px);
+        let snap = far_switch || self.cut_snap_until.is_some_and(|until| pts <= until);
         self.cut_snap_until = None;
         self.recenter_until = None;
         self.last_target_aim = Some(aim);
@@ -812,7 +1083,7 @@ impl SubjectSelector {
                     }
                     // The active member is gone: the highest-priority visible member takes over.
                     if let Some(next) = self.cast.first_visible() {
-                        self.cue(next);
+                        self.switch_cast(next, pts, false);
                         if let Some(candidate) = self.follow_cast(visible) {
                             return self.locked_decision(&candidate, pts, notice.clone());
                         }
@@ -835,6 +1106,16 @@ impl SubjectSelector {
     }
 }
 
+/// The smallest box holding both.
+fn union(a: BBox, b: BBox) -> BBox {
+    BBox::new(
+        a.x1.min(b.x1),
+        a.y1.min(b.y1),
+        a.x2.max(b.x2),
+        a.y2.max(b.y2),
+    )
+}
+
 fn cast_views(visible: &[Candidate<'_>]) -> Vec<CastView> {
     visible
         .iter()
@@ -843,6 +1124,7 @@ fn cast_views(visible: &[Candidate<'_>]) -> Vec<CastView> {
             bbox: c.bbox,
             first_seen: c.track.first_seen,
             score: c.track.score,
+            velocity: c.track.velocity(),
         })
         .collect()
 }
@@ -1341,6 +1623,218 @@ mod tests {
             "member 2 takes over, not blue"
         );
         assert!(rig.selector.cast_states()[1].active);
+    }
+
+    impl Rig {
+        /// Like `step`, with the person at `busy_x` moving (their top flickers frame to frame).
+        fn step_busy(
+            &mut self,
+            people: &[Person],
+            pts_ms: u64,
+            busy_x: Option<f32>,
+        ) -> SubjectDecision {
+            let mut frame = scene(people, pts_ms);
+            if let Some(x) = busy_x
+                && let Some(p) = people.iter().find(|p| (p.cx - x).abs() < 1.0)
+            {
+                let b = bbox(p);
+                let phase = (pts_ms / 40) as u32;
+                let mut data = frame.data().to_vec();
+                for y in b.y1.max(0.0) as u32..(b.y1 + b.height() * 0.5) as u32 {
+                    for x in b.x1.max(0.0) as u32..(b.x2 as u32).min(W) {
+                        if (x / 8 + y / 8 + phase).is_multiple_of(2) {
+                            let i = ((y * W + x) * 3) as usize;
+                            data[i..i + 3].copy_from_slice(&[245, 245, 245]);
+                        }
+                    }
+                }
+                frame = Frame::new(W, H, PixelFormat::Rgb8, data, frame.pts()).unwrap();
+            }
+            let detections: Vec<Detection> = people
+                .iter()
+                .map(|p| Detection {
+                    bbox: bbox(p),
+                    score: 0.9,
+                    class_id: 0,
+                })
+                .collect();
+            let tracks = self.tracker.update(&detections, frame.pts()).to_vec();
+            self.selector.update(&frame, &tracks, &self.geometry)
+        }
+    }
+
+    fn cast_settings(policy: SwitchPolicy) -> SubjectSettings {
+        SubjectSettings {
+            cast: CastSettings {
+                policy,
+                manual_hold_ms: 0,
+                ..CastSettings::default()
+            },
+            ..SubjectSettings::default()
+        }
+    }
+
+    #[test]
+    fn priority_policy_hands_over_and_returns_to_member_one() {
+        let mut rig = Rig::new(cast_settings(SwitchPolicy::Priority));
+        let people = trio();
+        rig.step(&people, 0);
+        let (yellow, red) = (rig.id_at(160.0), rig.id_at(800.0));
+        rig.selector.push(LockCommand::CastAdd { id: yellow });
+        rig.selector.push(LockCommand::CastAdd { id: red });
+        assert_eq!(rig.step(&people, 40).target_id, Some(yellow));
+        // Member 1 steps away: after the hold time member 2 takes over.
+        let without_yellow = [
+            Person {
+                cx: 480.0,
+                top: BLUE,
+                size: 1.0,
+            },
+            Person {
+                cx: 800.0,
+                top: RED,
+                size: 1.0,
+            },
+        ];
+        let mut last = rig.step(&without_yellow, 80);
+        for step in 3..70u64 {
+            last = rig.step(&without_yellow, step * 40);
+        }
+        assert_eq!(last.target_id, Some(red));
+        // Member 1 comes back (new track, re-identified): after the dwell they are on again.
+        for step in 70..130u64 {
+            last = rig.step(&people, step * 40);
+        }
+        assert!(
+            (last.aim.x - 160.0).abs() < 5.0,
+            "back on member 1 at {}",
+            last.aim.x
+        );
+    }
+
+    #[test]
+    fn activity_policy_follows_the_soloist_then_returns_with_a_cut() {
+        let mut rig = Rig::new(SubjectSettings {
+            cast: CastSettings {
+                two_shot: false,
+                ..cast_settings(SwitchPolicy::Activity).cast
+            },
+            ..SubjectSettings::default()
+        });
+        let people = trio();
+        rig.step(&people, 0);
+        let ids = [rig.id_at(160.0), rig.id_at(480.0), rig.id_at(800.0)];
+        for id in ids {
+            rig.selector.push(LockCommand::CastAdd { id });
+        }
+        assert_eq!(rig.step(&people, 40).target_id, Some(ids[0]));
+        // The drummer (red, member 3) plays a solo.
+        let mut switched_at = None;
+        let mut cut = false;
+        for step in 2..120u64 {
+            let d = rig.step_busy(&people, step * 40, Some(800.0));
+            if d.target_id == Some(ids[2]) && switched_at.is_none() {
+                switched_at = Some(step);
+                cut = d.snap;
+            }
+        }
+        let switched_at = switched_at.expect("the soloist takes over");
+        assert!(
+            switched_at * 40 >= 1500,
+            "not before the dwell ({switched_at})"
+        );
+        assert!(cut, "a jump across the stage cuts");
+        // The solo ends: after the return delay the frame goes back to member 1.
+        let mut last = rig.step(&people, 120 * 40);
+        for step in 121..300u64 {
+            last = rig.step(&people, step * 40);
+        }
+        assert_eq!(last.target_id, Some(ids[0]));
+    }
+
+    #[test]
+    fn director_policy_never_switches_on_its_own() {
+        let mut rig = Rig::new(cast_settings(SwitchPolicy::Director));
+        let people = trio();
+        rig.step(&people, 0);
+        let ids = [rig.id_at(160.0), rig.id_at(800.0)];
+        for id in ids {
+            rig.selector.push(LockCommand::CastAdd { id });
+        }
+        for step in 1..150u64 {
+            let d = rig.step_busy(&people, step * 40, Some(800.0));
+            assert_eq!(d.target_id, Some(ids[0]));
+        }
+    }
+
+    #[test]
+    fn two_members_side_by_side_share_the_frame() {
+        let close = [
+            Person {
+                cx: 430.0,
+                top: YELLOW,
+                size: 1.0,
+            },
+            Person {
+                cx: 530.0,
+                top: BLUE,
+                size: 1.0,
+            },
+        ];
+        for (two_shot, expected) in [(true, 480.0), (false, 430.0)] {
+            let mut rig = Rig::new(SubjectSettings {
+                cast: CastSettings {
+                    two_shot,
+                    ..CastSettings::default()
+                },
+                ..SubjectSettings::default()
+            });
+            rig.step(&close, 0);
+            rig.selector.push(LockCommand::CastAdd {
+                id: rig.id_at(430.0),
+            });
+            rig.selector.push(LockCommand::CastAdd {
+                id: rig.id_at(530.0),
+            });
+            let d = rig.step(&close, 40);
+            assert!(
+                (d.aim.x - expected).abs() < 3.0,
+                "two_shot={two_shot}: {}",
+                d.aim.x
+            );
+        }
+    }
+
+    #[test]
+    fn saved_cast_names_fill_in_as_people_are_added() {
+        let mut rig = Rig::new(SubjectSettings {
+            cast: CastSettings {
+                members: vec![String::from("Pastor"), String::from("Guitar")],
+                ..CastSettings::default()
+            },
+            ..SubjectSettings::default()
+        });
+        let people = trio();
+        rig.step(&people, 0);
+        let names: Vec<_> = rig
+            .selector
+            .cast_states()
+            .into_iter()
+            .map(|m| m.label)
+            .collect();
+        assert_eq!(names, ["Pastor", "Guitar"]);
+        assert!(rig.selector.cast_states().iter().all(|m| m.placeholder));
+        rig.selector.push(LockCommand::CastAdd {
+            id: rig.id_at(480.0),
+        });
+        let d = rig.step(&people, 40);
+        let cast = rig.selector.cast_states();
+        assert_eq!(
+            (cast[0].label.as_str(), cast[0].placeholder),
+            ("Pastor", false)
+        );
+        assert!(cast[1].placeholder);
+        assert_eq!(d.target_id, Some(rig.id_at(480.0)));
     }
 
     #[test]

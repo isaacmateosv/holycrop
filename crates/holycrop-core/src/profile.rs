@@ -172,6 +172,7 @@ impl Profile {
         self.red_zone = self.red_zone.sanitized();
         self.gimbal = self.gimbal.sanitized();
         self.detector = self.detector.sanitized();
+        self.subject.cast = std::mem::take(&mut self.subject.cast).sanitized();
         self.subject.color_lock = self.subject.color_lock.map(|mut lock| {
             lock.range = lock.range.sanitized();
             lock.min_ratio = if lock.min_ratio.is_finite() {

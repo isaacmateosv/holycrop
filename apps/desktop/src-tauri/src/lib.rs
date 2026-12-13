@@ -7,6 +7,7 @@ mod commands;
 mod error;
 mod notify;
 mod preview;
+mod shortcuts;
 mod state;
 mod tray;
 mod uninstall;
@@ -53,6 +54,7 @@ pub fn run() -> ExitCode {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(shortcuts::plugin())
         .manage(AppState::new(paths))
         .setup(|app| {
             // Release builds inject the updater key and endpoint through `tauri build --config`.
@@ -61,6 +63,8 @@ pub fn run() -> ExitCode {
                 system::UPDATER_ENABLED.store(true, Ordering::Relaxed);
             }
             tray::build(app.handle())?;
+            let global_cast_keys = lock(&app.state::<AppState>().settings).global_cast_keys;
+            shortcuts::apply(app.handle(), global_cast_keys);
             // The window starts hidden and the UI shows it once its first real frame is drawn
             // (`ui_ready`), so the placeholder layout never flashes. Show it anyway if the UI
             // never reports in.

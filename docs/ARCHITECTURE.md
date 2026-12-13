@@ -70,6 +70,19 @@ the exact viewport the engine will use.
    outfit colour lock (HSV range + torso coverage), appearance re-identification after
    occlusions, switch margin/dwell hysteresis, and fallback actions (hold, return to centre,
    next subject, home anchor).
+   **Cast** (`cast`): up to six people picked with Shift-click, each with its own track binding
+   and appearance signature, re-identified independently and never sharing a track. Every
+   member has an activity score computed from the picture only: luminance change on a 12×16
+   grid inside the box (motion), speed in body heights per second, box growth (stepping
+   forward), scaled by the box's brightness relative to the Red Zone (stage light), smoothed
+   with a 0.6 s time constant. `SwitchPolicy` decides who is on screen: *Director* (cues only),
+   *Priority* (highest-priority visible member, with a takeover delay) or *Activity* (member 1
+   unless another member is `activity_margin`× more active for `activity_dwell_ms`; back to
+   member 1 after `return_after_ms` of calm). Manual cues pause the policy for
+   `manual_hold_ms`. A switch further than `cut_distance` × zone width snaps instead of
+   panning, and two members who fit in 85 % of the crop width are framed together (two-shot)
+   without changing the crop size. Saved casts (`subject.cast.members`) start as named
+   placeholders that Shift-clicks fill in order.
 4. **Scene cuts** (`scene_cut`): histogram + thumbnail distance; a cut snaps the gimbal and
    re-identifies the subject by appearance.
 5. **Virtual gimbal** (`gimbal`): per-axis PID with feed-forward, a hysteresis dead zone,
