@@ -37,7 +37,7 @@ import type {
 } from "./types";
 
 export type SourceTab = "camera" | "online" | "file" | "batch";
-export type EditorTool = "zone" | "lock" | "color" | "home";
+export type EditorTool = "zone" | "color" | "home";
 
 /** Capture formats offered for cameras (`auto` lets the device choose). */
 export const CAMERA_MODES = [
@@ -133,6 +133,8 @@ class Studio {
   starting = $state(false);
   record = $state(false);
   tool = $state<EditorTool>("zone");
+  /** A person was picked by clicking (as opposed to automatic or outfit-colour following). */
+  pickedPerson = $state(false);
   obsPassword = $state("");
   obsNeedsPassword = $state(false);
 
@@ -160,6 +162,8 @@ class Studio {
 
   mode: UiMode = $derived(this.settings.uiMode);
   running = $derived(this.liveInfo.running);
+  /** Following a clicked person in the running preview. */
+  following = $derived(this.running && this.pickedPerson);
   outputsActive = $derived(this.liveInfo.outputs.length > 0 || this.liveInfo.recording !== null);
   lockStatus: LockStatus | null = $derived(
     this.running ? (this.live?.target?.status ?? this.live?.telemetry.lockStatus ?? null) : null,
@@ -503,6 +507,8 @@ class Studio {
     try {
       this.editVersion++;
       this.profile = await api.lockCommand(command);
+      if (command.type === "lockTrack" || command.type === "lockAt") this.pickedPerson = true;
+      else if (command.type !== "setHome") this.pickedPerson = false;
     } catch (err) {
       this.toastError("Subject lock", err);
     }

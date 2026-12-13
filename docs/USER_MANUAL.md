@@ -17,10 +17,12 @@ at a time or overnight in a batch.
    quick start.
 3. **Choose a preset** that matches your event: *Stage Speaker*, *Live Band*, *Desk / Podcast*,
    *Fast Action* or *Edited Video*.
-4. **Lock onto your subject** (optional). Holy Crop follows the main person automatically. To
-   follow someone specific, use the tool buttons on the left edge of the picture: **Lock**
-   (Click Person to Lock) and click them, or **Outfit** (Pick Outfit Color) and click their
-   clothing. **Auto** releases the lock; **Center** (Reset to Center) glides back to the middle.
+4. **Click who to follow** (optional). Holy Crop follows the main person automatically. While
+   the preview runs, hover over anyone in the picture (or in the vertical output): their box
+   lights up, and a click makes the frame glide to them like a gimbal and stay with them, even
+   if they are briefly hidden. Click empty space inside the Red Zone, press **Esc** or click
+   **Auto** to go back to automatic. For long events, **Outfit** (Pick Outfit Color) follows a
+   clothing colour instead, and **Center** (Reset to Center) glides back to the middle.
 5. **Go.** For live sources click **Start Live Output (OBS)**; for files and online videos click
    **Export Vertical Video** or **+ Add to Queue**.
 

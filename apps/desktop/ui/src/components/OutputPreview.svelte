@@ -1,6 +1,7 @@
 <script lang="ts">
   import { aspectValue, outputSize } from "../lib/geometry";
   import { studio } from "../lib/studio.svelte";
+  import type { TrackedBox } from "../lib/types";
 
   let canvas: HTMLCanvasElement | undefined = $state();
   let boxW = $state(0);
@@ -15,6 +16,31 @@
   });
   const out = $derived(outputSize(studio.profile.aspect, studio.profile.output.width));
   const showingLive = $derived(studio.running && studio.liveOutput !== null);
+  const boxes: TrackedBox[] = $derived(studio.running ? (studio.live?.target?.boxes ?? []) : []);
+  let hovered = $state<number | null>(null);
+
+  /** The tracked person under a pointer position on the vertical output (source pixels). */
+  function personAt(e: MouseEvent): TrackedBox | null {
+    const viewport = studio.viewport;
+    const target = e.currentTarget as HTMLElement | null;
+    if (!viewport || !target) return null;
+    const rect = target.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const x = viewport.x + ((e.clientX - rect.left) / rect.width) * viewport.w;
+    const y = viewport.y + ((e.clientY - rect.top) / rect.height) * viewport.h;
+    const hits = boxes.filter(
+      (b) => x >= b.bbox.x1 && x <= b.bbox.x2 && y >= b.bbox.y1 && y <= b.bbox.y2,
+    );
+    const area = (b: TrackedBox) => (b.bbox.x2 - b.bbox.x1) * (b.bbox.y2 - b.bbox.y1);
+    return hits.sort((a, b) => area(a) - area(b))[0] ?? null;
+  }
+
+  function onclick(e: MouseEvent): void {
+    if (!studio.running) return;
+    const hit = personAt(e);
+    if (hit) void studio.lock({ type: "lockTrack", id: hit.id });
+    else if (studio.following) void studio.lock({ type: "auto" });
+  }
 
   $effect(() => {
     const ctx = canvas?.getContext("2d");
@@ -80,7 +106,20 @@
       style:width="{fit.w}px"
       style:height="{fit.h}px"
     >
-      <canvas bind:this={canvas} class="h-full w-full"></canvas>
+      <!-- Pointer shortcut for the wide editor's click-to-follow; keyboard users pick people
+         there. -->
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="h-full w-full"
+        style:cursor={hovered !== null ? "pointer" : "default"}
+        title={studio.running ? "Click a person to follow them" : undefined}
+        {onclick}
+        onmousemove={(e) => (hovered = studio.running ? (personAt(e)?.id ?? null) : null)}
+        onmouseleave={() => (hovered = null)}
+      >
+        <canvas bind:this={canvas} class="h-full w-full"></canvas>
+      </div>
       <div class="absolute top-2 left-2 flex gap-1">
         {#if studio.outputsActive}
           <span class="badge badge-live"><span class="led bg-white"></span> Live</span>
@@ -88,6 +127,11 @@
           <span class="badge badge-muted">Preview</span>
         {:else if studio.stageImage}
           <span class="badge badge-muted">Framing</span>
+        {/if}
+        {#if studio.following}
+          <span class="badge badge-muted" title="Click empty space to go back to automatic">
+            Following
+          </span>
         {/if}
         {#if studio.liveInfo.recording}
           <span class="badge badge-live">Rec</span>

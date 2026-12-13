@@ -47,7 +47,7 @@ Run on an **Apple Silicon Mac** (Tier 1), plus one Windows and one Linux machine
 - [ ] Draw / move / resize the Red Zone; the green frame stays inside it at every aspect ratio.
 - [ ] Import a YOLO model (Pro → AI Engine); people inside the Red Zone get boxes, people outside
       never do; check Activity Monitor for CoreML/ANE use.
-- [ ] Click Person to Lock, Pick Outfit Color (subject leaves and returns), Set Home Anchor,
+- [ ] Click a person to follow (wide and vertical preview, Esc back to auto), Pick Outfit Color (subject leaves and returns), Set Home Anchor,
       Auto, Reset to Center.
 - [ ] Gimbal sliders change the response curve and the live motion; presets apply.
 

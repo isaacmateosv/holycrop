@@ -17,14 +17,7 @@
       label: "Adjust Zone",
       short: "Zone",
       icon: "move",
-      hint: "Drag the red box to move it, its corners to resize, or drag anywhere to draw a new zone.",
-    },
-    {
-      id: "lock",
-      label: "Click Person to Lock",
-      short: "Lock",
-      icon: "crosshair",
-      hint: "Click the person to follow. Needs the preview running.",
+      hint: "Click a person to follow them. Drag the red box to move it, its corners to resize, or drag anywhere to draw a new zone.",
     },
     {
       id: "color",
@@ -99,7 +92,7 @@
   // Pointer interaction (all maths in normalized coordinates)
 
   type Drag =
-    | { kind: "move"; start: Pt; zone: NormRect }
+    | { kind: "move"; start: Pt; zone: NormRect; pick: number | null }
     | { kind: "resize"; handle: Handle; start: Pt; zone: NormRect }
     | { kind: "draw"; start: Pt }
     | { kind: "click"; start: Pt };
@@ -107,6 +100,19 @@
 
   let drag: Drag | null = null;
   let moved = false;
+  /** Track id under the pointer (click-to-follow target). */
+  let hovered = $state<number | null>(null);
+
+  /** The tracked person under a normalized point, smallest box first (people overlap). */
+  function personAt(p: Pt): TrackedBox | null {
+    const x = p.x * W;
+    const y = p.y * H;
+    const hits = boxes.filter(
+      (b) => x >= b.bbox.x1 && x <= b.bbox.x2 && y >= b.bbox.y1 && y <= b.bbox.y2,
+    );
+    const area = (b: TrackedBox) => (b.bbox.x2 - b.bbox.x1) * (b.bbox.y2 - b.bbox.y1);
+    return hits.sort((a, b) => area(a) - area(b))[0] ?? null;
+  }
 
   const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
   const round4 = (v: number) => Math.round(v * 10000) / 10000;
@@ -151,14 +157,18 @@
     const handle = (e.target as Element).getAttribute("data-handle") as Handle | null;
     if (studio.tool !== "zone") drag = { kind: "click", start: p };
     else if (handle) drag = { kind: "resize", handle, start: p, zone: { ...zone } };
-    else if (inside(zone, p)) drag = { kind: "move", start: p, zone: { ...zone } };
+    else if (inside(zone, p))
+      drag = { kind: "move", start: p, zone: { ...zone }, pick: personAt(p)?.id ?? null };
     else drag = { kind: "draw", start: p };
   }
 
   function onpointermove(e: PointerEvent): void {
-    if (!drag) return;
     const p = toNorm(e);
     if (!p) return;
+    if (!drag) {
+      hovered = studio.tool === "zone" ? (personAt(p)?.id ?? null) : null;
+      return;
+    }
     const dx = p.x - drag.start.x;
     const dy = p.y - drag.start.y;
     if (!moved && Math.hypot(dx * boxW, dy * boxH) < 3) return;
@@ -191,17 +201,17 @@
     const current = drag;
     drag = null;
     if (svg?.hasPointerCapture(e.pointerId)) svg.releasePointerCapture(e.pointerId);
-    if (!current || current.kind !== "click" || moved) return;
+    if (!current || moved) return;
+    if (current.kind === "move" && studio.running) {
+      // A click (no drag) inside the zone: follow the person under it, or go back to
+      // automatic when the click lands on nobody.
+      if (current.pick !== null) void studio.lock({ type: "lockTrack", id: current.pick });
+      else if (studio.following) void studio.lock({ type: "auto" });
+      return;
+    }
+    if (current.kind !== "click") return;
     const point = current.start;
     switch (studio.tool) {
-      case "lock": {
-        const px = { x: point.x * W, y: point.y * H };
-        const hit = boxes.find(
-          (b) => px.x >= b.bbox.x1 && px.x <= b.bbox.x2 && px.y >= b.bbox.y1 && px.y <= b.bbox.y2,
-        );
-        void studio.lock(hit ? { type: "lockTrack", id: hit.id } : { type: "lockAt", point });
-        break;
-      }
       case "color":
         void studio.lock({ type: "pickColorAt", point });
         break;
@@ -215,7 +225,8 @@
 
   function onkeydown(e: KeyboardEvent): void {
     if (e.key === "Escape") {
-      studio.tool = "zone";
+      if (studio.tool !== "zone") studio.tool = "zone";
+      else if (studio.following) void studio.lock({ type: "auto" });
       return;
     }
     const step = e.shiftKey ? 0.05 : 0.01;
@@ -357,7 +368,6 @@
           title="{tool.label}: {tool.hint}"
           aria-label={tool.label}
           aria-pressed={studio.tool === tool.id}
-          disabled={tool.id === "lock" && !studio.running}
           onclick={() => (studio.tool = studio.tool === tool.id ? "zone" : tool.id)}
         >
           <Icon name={tool.icon} size={18} />
@@ -412,11 +422,12 @@
         role="application"
         aria-label="Red Zone editor. Arrow keys move the zone, Alt with arrows resizes it, Shift moves faster."
         tabindex="0"
-        style:cursor={studio.tool === "zone" ? "crosshair" : "cell"}
+        style:cursor={studio.tool !== "zone" ? "cell" : hovered !== null ? "pointer" : "crosshair"}
         {onpointerdown}
         {onpointermove}
         {onpointerup}
         onpointercancel={onpointerup}
+        onpointerleave={() => (hovered = null)}
         {onkeydown}
       >
         <rect x="0" y="0" width={W} height={H} fill="transparent" />
@@ -450,20 +461,31 @@
               y={box.bbox.y1}
               width={box.bbox.x2 - box.bbox.x1}
               height={box.bbox.y2 - box.bbox.y1}
-              fill="none"
-              stroke={box.isTarget ? "var(--color-frame-green)" : "rgb(255 255 255 / 0.55)"}
-              stroke-width={box.isTarget ? 2 : 1}
-              stroke-dasharray={box.isTarget ? "" : "4 3"}
+              fill={box.id === hovered && !box.isTarget ? "rgb(255 255 255 / 0.08)" : "none"}
+              stroke={box.isTarget
+                ? "var(--color-frame-green)"
+                : box.id === hovered
+                  ? "white"
+                  : "rgb(255 255 255 / 0.55)"}
+              stroke-width={box.isTarget || box.id === hovered ? 2 : 1}
+              stroke-dasharray={box.isTarget || box.id === hovered ? "" : "4 3"}
               vector-effect="non-scaling-stroke"
             />
             <text
-              x={box.bbox.x1 + 4 * unit}
-              y={box.bbox.y1 + 13 * unit}
+              x={Math.max(box.bbox.x1, 0) + 4 * unit}
+              y={Math.max(box.bbox.y1, 0) + 13 * unit}
               font-size={11 * unit}
-              font-family="ui-monospace, monospace"
+              font-family="ui-sans-serif, system-ui, sans-serif"
+              font-weight={box.isTarget || box.id === hovered ? 600 : 400}
               fill={box.isTarget ? "var(--color-frame-green)" : "white"}
             >
-              #{box.id} · {(box.score * 100).toFixed(0)}%
+              {#if box.isTarget && studio.following}
+                Following · Esc for auto
+              {:else if box.id === hovered && !box.isTarget}
+                Click to follow
+              {:else if box.isTarget}
+                Auto
+              {/if}
             </text>
           </g>
         {/each}
