@@ -1,0 +1,28 @@
+{
+  "name": "holycrop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "author": "Holy Crop contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/isaacmateosv/holycrop.git"
+  },
+  "description": "Holy Crop \u2014 real-time, online and batch AI vertical reframing studio.",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "app:build": "tauri build",
+    "build": "pnpm --filter @holycrop/desktop-ui run build",
+    "check": "pnpm --filter @holycrop/desktop-ui run check",
+    "format": "pnpm --filter @holycrop/desktop-ui run format",
+    "icons": "bash scripts/generate-icons.sh"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.6"
+  }
+}
