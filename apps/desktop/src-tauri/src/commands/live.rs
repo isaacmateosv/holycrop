@@ -166,7 +166,14 @@ pub fn lock_command(state: State<'_, AppState>, command: LockCommand) -> Command
             }
             had_lock
         }
-        LockCommand::LockAt { .. } | LockCommand::LockTrack { .. } => {
+        LockCommand::LockAt { .. }
+        | LockCommand::LockTrack { .. }
+        | LockCommand::CastAdd { .. }
+        | LockCommand::CastRemove { .. }
+        | LockCommand::CastCue { .. }
+        | LockCommand::CastRename { .. }
+        | LockCommand::CastMove { .. }
+        | LockCommand::CastClear => {
             if pipeline.is_none() {
                 return Err(CommandError::new(
                     "start the preview first, then click the person to follow",

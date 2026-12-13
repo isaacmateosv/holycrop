@@ -49,6 +49,7 @@
 pub mod analyzer;
 pub mod batch;
 pub mod build_info;
+pub mod cast;
 pub mod color;
 pub mod detect;
 pub mod export;

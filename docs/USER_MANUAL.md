@@ -21,7 +21,12 @@ at a time or overnight in a batch.
    the preview runs, hover over anyone in the picture (or in the vertical output): their box
    lights up, and a click makes the frame glide to them like a gimbal and stay with them, even
    if they are briefly hidden. Click empty space inside the Red Zone, press **Esc** or click
-   **Auto** to go back to automatic. For long events, **Outfit** (Pick Outfit Color) follows a
+   **Auto** to go back to automatic. **Several people?** Shift-click each of them to build a
+   *cast* (up to 6). Numbered chips appear under the picture: press **1**–**6** or click a chip
+   to switch the shot to that person, double-click a chip to name it ("Pastor", "Drums"), drag
+   chips to change their order, and × removes someone. If the person on screen leaves and the
+   fallback is *Switch to next subject*, the highest cast member still on stage takes over. For
+   long events, **Outfit** (Pick Outfit Color) follows a
    clothing colour instead, and **Center** (Reset to Center) glides back to the middle.
 5. **Go.** For live sources click **Start Live Output (OBS)**; for files and online videos click
    **Export Vertical Video** or **+ Add to Queue**.

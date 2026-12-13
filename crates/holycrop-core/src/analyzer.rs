@@ -116,6 +116,7 @@ impl Analyzer {
                 bbox: t.bbox(),
                 score: t.score,
                 is_target: decision.target_id == Some(t.id),
+                cast_slot: self.selector.cast_slot(t.id),
             })
             .collect();
 
@@ -128,6 +129,7 @@ impl Analyzer {
             target_id: decision.target_id,
             confidence: decision.confidence,
             boxes,
+            cast: self.selector.cast_states(),
             scene_cut: cut,
             inference_ms,
             analysis_ms: started.elapsed().as_secs_f32() * 1000.0,

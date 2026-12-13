@@ -14,6 +14,7 @@ import type {
   BatchEvent,
   BatchSettings,
   CaptureDevice,
+  CastMemberState,
   DeviceMode,
   ClipRange,
   ExportEvent,
@@ -164,6 +165,8 @@ class Studio {
   running = $derived(this.liveInfo.running);
   /** Following a clicked person in the running preview. */
   following = $derived(this.running && this.pickedPerson);
+  /** The cast (people picked with shift-click), in priority order. */
+  cast: CastMemberState[] = $derived(this.running ? (this.live?.target?.cast ?? []) : []);
   outputsActive = $derived(this.liveInfo.outputs.length > 0 || this.liveInfo.recording !== null);
   lockStatus: LockStatus | null = $derived(
     this.running ? (this.live?.target?.status ?? this.live?.telemetry.lockStatus ?? null) : null,
@@ -507,8 +510,23 @@ class Studio {
     try {
       this.editVersion++;
       this.profile = await api.lockCommand(command);
-      if (command.type === "lockTrack" || command.type === "lockAt") this.pickedPerson = true;
-      else if (command.type !== "setHome") this.pickedPerson = false;
+      switch (command.type) {
+        case "lockTrack":
+        case "lockAt":
+        case "castAdd":
+        case "castCue":
+          this.pickedPerson = true;
+          break;
+        case "auto":
+        case "recenter":
+        case "lockColor":
+        case "pickColorAt":
+        case "castClear":
+          this.pickedPerson = false;
+          break;
+        default:
+          break;
+      }
     } catch (err) {
       this.toastError("Subject lock", err);
     }

@@ -15,6 +15,7 @@ use std::time::Duration;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::cast::{Cast, CastMemberState, CastView, Reid};
 use crate::color::{AppearanceSignature, HsvRange, color_ratio, sample_hsv, torso_region};
 use crate::detect::BBox;
 use crate::frame::Frame;
@@ -127,6 +128,8 @@ pub enum LockMode {
         id: u64,
         signature: Option<Box<AppearanceSignature>>,
     },
+    /// Following the cast's active member.
+    Cast,
 }
 
 /// Commands from the UI or the CLI.
@@ -151,6 +154,18 @@ pub enum LockCommand {
     SetHome { point: Option<NormPoint> },
     /// Release any lock and glide back to the Red Zone centre ("Reset to Center").
     Recenter,
+    /// Add the person with this track id to the cast (shift-click).
+    CastAdd { id: u64 },
+    /// Remove cast member `slot` (counting from 1).
+    CastRemove { slot: u8 },
+    /// Follow cast member `slot` (number keys, chip clicks).
+    CastCue { slot: u8 },
+    /// Rename cast member `slot`.
+    CastRename { slot: u8, label: String },
+    /// Move cast member `slot` to position `to` (priority order).
+    CastMove { slot: u8, to: u8 },
+    /// Empty the cast.
+    CastClear,
 }
 
 /// Lock state shown by the status LEDs.
@@ -210,6 +225,7 @@ pub struct SubjectSelector {
     recenter_until: Option<Duration>,
     pending: Vec<LockCommand>,
     ever_locked: bool,
+    cast: Cast,
 }
 
 impl std::fmt::Debug for SubjectSelector {
@@ -236,6 +252,7 @@ impl SubjectSelector {
             recenter_until: None,
             pending: Vec::new(),
             ever_locked: false,
+            cast: Cast::default(),
         }
     }
 
@@ -246,7 +263,7 @@ impl SubjectSelector {
     /// Applies new settings; an explicit colour lock in the settings switches to colour mode.
     pub fn set_settings(&mut self, settings: SubjectSettings) {
         if let Some(lock) = settings.color_lock
-            && !matches!(self.mode, LockMode::Track { .. })
+            && !matches!(self.mode, LockMode::Track { .. } | LockMode::Cast)
         {
             self.mode = LockMode::Color(lock);
         }
@@ -255,6 +272,25 @@ impl SubjectSelector {
 
     pub fn mode(&self) -> &LockMode {
         &self.mode
+    }
+
+    /// The cast for the UI, in priority order.
+    pub fn cast_states(&self) -> Vec<CastMemberState> {
+        self.cast.states()
+    }
+
+    /// Cast slot (from 1) of the member bound to `track`.
+    pub fn cast_slot(&self, track: u64) -> Option<u8> {
+        self.cast
+            .index_of(track)
+            .and_then(|i| u8::try_from(i + 1).ok())
+    }
+
+    fn reid(&self) -> Reid {
+        Reid {
+            window: Duration::from_millis(u64::from(self.settings.reid_window_ms)),
+            min_similarity: self.settings.reid_min_similarity,
+        }
     }
 
     /// Queues a command; it is applied with the next analysed frame.
@@ -266,7 +302,7 @@ impl SubjectSelector {
     /// snaps and click-locks re-identify by appearance.
     pub fn scene_cut(&mut self, pts: Duration) {
         self.current = match self.mode {
-            LockMode::Track { .. } => self.current,
+            LockMode::Track { .. } | LockMode::Cast => self.current,
             _ => None,
         };
         self.challenger = None;
@@ -294,8 +330,15 @@ impl SubjectSelector {
             })
             .collect();
 
+        if !self.cast.is_empty() {
+            let views = cast_views(&visible);
+            let reid = self.reid();
+            let after_cut = self.cut_snap_until.is_some();
+            self.cast.refresh(frame, &views, reid, after_cut, pts);
+        }
         let notice = self.apply_commands(frame, &visible, geometry);
         let chosen = match self.mode.clone() {
+            LockMode::Cast => self.follow_cast(&visible),
             LockMode::Track { id, signature } => {
                 self.follow_locked(frame, &visible, id, signature, pts)
             }
@@ -322,12 +365,12 @@ impl SubjectSelector {
                 LockCommand::LockAt { point } => {
                     let p = point.to_pixels(geometry.canvas);
                     match candidate_at(visible, p, geometry) {
-                        Some(c) => self.lock_track(frame, c),
+                        Some(c) => self.follow_person(frame, c),
                         None => notice = Some(String::from("No person found at that point")),
                     }
                 }
                 LockCommand::LockTrack { id } => match visible.iter().find(|c| c.track.id == id) {
-                    Some(c) => self.lock_track(frame, c),
+                    Some(c) => self.follow_person(frame, c),
                     None => notice = Some(format!("Person #{id} is not visible in the Red Zone")),
                 },
                 LockCommand::PickColorAt { point } => {
@@ -353,6 +396,44 @@ impl SubjectSelector {
                     self.challenger = None;
                 }
                 LockCommand::SetHome { point } => self.settings.fallback.home = point,
+                LockCommand::CastAdd { id } => {
+                    notice = self.cast_add(frame, visible, id);
+                }
+                LockCommand::CastRemove { slot } => {
+                    let index = usize::from(slot.max(1) - 1);
+                    let was_active = self.cast.active() == Some(index);
+                    if !self.cast.remove(index) {
+                        notice = Some(format!("Nobody is in slot {slot}"));
+                    } else if matches!(self.mode, LockMode::Cast) {
+                        if self.cast.is_empty() {
+                            self.release_to_auto();
+                        } else if was_active {
+                            let next = self.cast.first_visible().unwrap_or(0);
+                            self.cue(next);
+                        }
+                    }
+                }
+                LockCommand::CastCue { slot } => {
+                    let index = usize::from(slot.max(1) - 1);
+                    if index < self.cast.len() {
+                        self.cue(index);
+                    } else {
+                        notice = Some(format!("Nobody is in slot {slot}"));
+                    }
+                }
+                LockCommand::CastRename { slot, label } => {
+                    self.cast.rename(usize::from(slot.max(1) - 1), &label);
+                }
+                LockCommand::CastMove { slot, to } => {
+                    self.cast
+                        .reorder(usize::from(slot.max(1) - 1), usize::from(to.max(1) - 1));
+                }
+                LockCommand::CastClear => {
+                    self.cast.clear();
+                    if matches!(self.mode, LockMode::Cast) {
+                        self.release_to_auto();
+                    }
+                }
                 LockCommand::Recenter => {
                     self.release_to_auto();
                     self.last_target_aim = None;
@@ -370,6 +451,69 @@ impl SubjectSelector {
         self.mode = LockMode::Auto;
         self.current = None;
         self.challenger = None;
+        self.cast.set_active(None);
+    }
+
+    /// A click on a person: cue them if they are in the cast, else follow just them.
+    fn follow_person(&mut self, frame: &Frame, candidate: &Candidate<'_>) {
+        match self.cast.index_of(candidate.track.id) {
+            Some(index) => self.cue(index),
+            None => {
+                self.cast.set_active(None);
+                self.lock_track(frame, candidate);
+            }
+        }
+    }
+
+    /// Follows cast member `index`.
+    fn cue(&mut self, index: usize) {
+        self.mode = LockMode::Cast;
+        self.cast.set_active(Some(index));
+        self.current = self.cast.visible_track(index);
+        self.challenger = None;
+        self.recenter_until = None;
+    }
+
+    /// Adds the visible person `id` to the cast. Starting a cast while following someone
+    /// makes that person member 1 (and keeps following them).
+    fn cast_add(&mut self, frame: &Frame, visible: &[Candidate<'_>], id: u64) -> Option<String> {
+        let Some(c) = visible.iter().find(|c| c.track.id == id) else {
+            return Some(format!("Person #{id} is not visible in the Red Zone"));
+        };
+        let pts = frame.pts();
+        if self.cast.is_empty()
+            && let LockMode::Track {
+                id: followed,
+                signature,
+            } = self.mode.clone()
+            && followed != id
+            && let Some(index) = self.cast.add_known(followed, signature.map(|s| *s), pts)
+        {
+            self.cue(index);
+        }
+        let view = cast_views(std::slice::from_ref(c))[0];
+        match self.cast.add(frame, &view, pts) {
+            Ok(index) => {
+                if !matches!(self.mode, LockMode::Cast) {
+                    self.cue(index);
+                }
+                None
+            }
+            Err(message) => Some(message),
+        }
+    }
+
+    fn follow_cast<'a>(&mut self, visible: &[Candidate<'a>]) -> Option<Candidate<'a>> {
+        let id = self
+            .cast
+            .active()
+            .and_then(|i| self.cast.visible_track(i))?;
+        let c = visible.iter().find(|c| c.track.id == id)?;
+        self.current = Some(id);
+        Some(Candidate {
+            track: c.track,
+            bbox: c.bbox,
+        })
     }
 
     fn lock_track(&mut self, frame: &Frame, candidate: &Candidate<'_>) {
@@ -660,6 +804,21 @@ impl SubjectSelector {
                 decision(aim, LockStatus::Fallback)
             }
             FallbackAction::SwitchToNextSubject => {
+                let within_reid = pts.saturating_sub(lost_since)
+                    < Duration::from_millis(u64::from(self.settings.reid_window_ms));
+                if matches!(self.mode, LockMode::Cast) {
+                    if within_reid {
+                        return decision(held, LockStatus::Searching);
+                    }
+                    // The active member is gone: the highest-priority visible member takes over.
+                    if let Some(next) = self.cast.first_visible() {
+                        self.cue(next);
+                        if let Some(candidate) = self.follow_cast(visible) {
+                            return self.locked_decision(&candidate, pts, notice.clone());
+                        }
+                    }
+                    return decision(held, LockStatus::Fallback);
+                }
                 if matches!(self.mode, LockMode::Track { .. })
                     && pts.saturating_sub(lost_since)
                         < Duration::from_millis(u64::from(self.settings.reid_window_ms))
@@ -674,6 +833,18 @@ impl SubjectSelector {
             }
         }
     }
+}
+
+fn cast_views(visible: &[Candidate<'_>]) -> Vec<CastView> {
+    visible
+        .iter()
+        .map(|c| CastView {
+            id: c.track.id,
+            bbox: c.bbox,
+            first_seen: c.track.first_seen,
+            score: c.track.score,
+        })
+        .collect()
 }
 
 /// The person under a point: the smallest box containing it, else the nearest centre within
@@ -969,6 +1140,207 @@ mod tests {
             d.aim.x
         );
         assert_ne!(d.target_id, locked, "new id, same person");
+    }
+
+    fn trio() -> [Person; 3] {
+        [
+            Person {
+                cx: 160.0,
+                top: YELLOW,
+                size: 1.0,
+            },
+            Person {
+                cx: 480.0,
+                top: BLUE,
+                size: 1.0,
+            },
+            Person {
+                cx: 800.0,
+                top: RED,
+                size: 1.0,
+            },
+        ]
+    }
+
+    #[test]
+    fn shift_click_builds_a_cast_starting_with_the_followed_person() {
+        let mut rig = Rig::new(SubjectSettings::default());
+        let people = trio();
+        rig.step(&people, 0);
+        let (yellow, red) = (rig.id_at(160.0), rig.id_at(800.0));
+        rig.selector.push(LockCommand::LockTrack { id: yellow });
+        rig.step(&people, 40);
+        rig.selector.push(LockCommand::CastAdd { id: red });
+        let d = rig.step(&people, 80);
+        assert!(matches!(rig.selector.mode(), LockMode::Cast));
+        assert_eq!(
+            d.target_id,
+            Some(yellow),
+            "adding someone doesn't move the frame"
+        );
+        let cast = rig.selector.cast_states();
+        assert_eq!(cast.len(), 2);
+        assert_eq!((cast[0].track_id, cast[0].active), (Some(yellow), true));
+        assert_eq!((cast[1].slot, cast[1].track_id), (2, Some(red)));
+        assert_eq!(rig.selector.cast_slot(red), Some(2));
+
+        // Adding the same person twice explains itself.
+        rig.selector.push(LockCommand::CastAdd { id: red });
+        assert!(rig.step(&people, 120).notice.is_some());
+    }
+
+    #[test]
+    fn cues_and_clicks_switch_between_cast_members() {
+        let mut rig = Rig::new(SubjectSettings::default());
+        let people = trio();
+        rig.step(&people, 0);
+        let ids = [rig.id_at(160.0), rig.id_at(480.0), rig.id_at(800.0)];
+        for id in ids {
+            rig.selector.push(LockCommand::CastAdd { id });
+        }
+        let d = rig.step(&people, 40);
+        assert_eq!(d.target_id, Some(ids[0]), "the first member is followed");
+
+        rig.selector.push(LockCommand::CastCue { slot: 3 });
+        assert_eq!(rig.step(&people, 80).target_id, Some(ids[2]));
+        // Clicking a member cues them too.
+        rig.selector.push(LockCommand::LockTrack { id: ids[1] });
+        assert_eq!(rig.step(&people, 120).target_id, Some(ids[1]));
+        assert!(rig.selector.cast_states()[1].active);
+        // Clicking someone outside the cast follows only them; the cast stays.
+        rig.selector.push(LockCommand::CastRemove { slot: 1 });
+        rig.step(&people, 160);
+        rig.selector.push(LockCommand::LockTrack { id: ids[0] });
+        rig.step(&people, 200);
+        assert!(matches!(rig.selector.mode(), LockMode::Track { .. }));
+        assert_eq!(rig.selector.cast_states().len(), 2);
+        assert!(rig.selector.cast_states().iter().all(|m| !m.active));
+        // A missing slot explains itself; Auto keeps the cast for later cues.
+        rig.selector.push(LockCommand::CastCue { slot: 5 });
+        assert!(rig.step(&people, 240).notice.is_some());
+        rig.selector.push(LockCommand::Auto);
+        rig.step(&people, 280);
+        assert_eq!(rig.selector.cast_states().len(), 2);
+        rig.selector.push(LockCommand::CastClear);
+        rig.step(&people, 320);
+        assert!(rig.selector.cast_states().is_empty());
+    }
+
+    #[test]
+    fn rename_and_reorder_keep_the_active_member() {
+        let mut rig = Rig::new(SubjectSettings::default());
+        let people = trio();
+        rig.step(&people, 0);
+        let ids = [rig.id_at(160.0), rig.id_at(480.0), rig.id_at(800.0)];
+        for id in ids {
+            rig.selector.push(LockCommand::CastAdd { id });
+        }
+        rig.selector.push(LockCommand::CastCue { slot: 2 });
+        rig.selector.push(LockCommand::CastRename {
+            slot: 2,
+            label: String::from("  Drums  "),
+        });
+        rig.selector.push(LockCommand::CastMove { slot: 2, to: 1 });
+        let d = rig.step(&people, 40);
+        let cast = rig.selector.cast_states();
+        assert_eq!(cast[0].label, "Drums");
+        assert!(cast[0].active);
+        assert_eq!(d.target_id, Some(ids[1]));
+    }
+
+    #[test]
+    fn cast_members_are_reidentified_independently() {
+        let mut rig = Rig::new(SubjectSettings::default());
+        let people = trio();
+        rig.step(&people, 0);
+        let ids = [rig.id_at(160.0), rig.id_at(480.0), rig.id_at(800.0)];
+        for id in [ids[0], ids[2]] {
+            rig.selector.push(LockCommand::CastAdd { id });
+        }
+        rig.step(&people, 40);
+        // Yellow and red leave; blue stays.
+        let only_blue = [Person {
+            cx: 480.0,
+            top: BLUE,
+            size: 1.0,
+        }];
+        for step in 2..60u64 {
+            let d = rig.step(&only_blue, step * 40);
+            assert_ne!(d.target_id, Some(ids[1]), "never adopts the blue person");
+        }
+        // They come back swapped, with new track ids.
+        let swapped = [
+            Person {
+                cx: 160.0,
+                top: RED,
+                size: 1.0,
+            },
+            Person {
+                cx: 480.0,
+                top: BLUE,
+                size: 1.0,
+            },
+            Person {
+                cx: 800.0,
+                top: YELLOW,
+                size: 1.0,
+            },
+        ];
+        rig.step(&swapped, 60 * 40);
+        let d = rig.step(&swapped, 61 * 40);
+        let cast = rig.selector.cast_states();
+        assert!(cast.iter().all(|m| m.visible), "{cast:?}");
+        assert_eq!(
+            cast[0].track_id,
+            Some(rig.id_at(800.0)),
+            "yellow found on the right"
+        );
+        assert_eq!(
+            cast[1].track_id,
+            Some(rig.id_at(160.0)),
+            "red found on the left"
+        );
+        assert!((d.aim.x - 800.0).abs() < 5.0, "still following yellow");
+    }
+
+    #[test]
+    fn a_lost_member_hands_over_to_the_next_visible_one() {
+        let mut rig = Rig::new(SubjectSettings {
+            fallback: FallbackSettings {
+                action: FallbackAction::SwitchToNextSubject,
+                ..FallbackSettings::default()
+            },
+            ..SubjectSettings::default()
+        });
+        let people = trio();
+        rig.step(&people, 0);
+        let ids = [rig.id_at(160.0), rig.id_at(480.0), rig.id_at(800.0)];
+        for id in [ids[0], ids[2]] {
+            rig.selector.push(LockCommand::CastAdd { id });
+        }
+        rig.step(&people, 40);
+        let without_yellow = [
+            Person {
+                cx: 480.0,
+                top: BLUE,
+                size: 1.0,
+            },
+            Person {
+                cx: 800.0,
+                top: RED,
+                size: 1.0,
+            },
+        ];
+        let mut last = rig.step(&without_yellow, 80);
+        for step in 3..200u64 {
+            last = rig.step(&without_yellow, step * 40);
+        }
+        assert_eq!(
+            last.target_id,
+            Some(ids[2]),
+            "member 2 takes over, not blue"
+        );
+        assert!(rig.selector.cast_states()[1].active);
     }
 
     #[test]

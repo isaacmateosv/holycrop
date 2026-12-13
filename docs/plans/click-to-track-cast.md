@@ -39,7 +39,7 @@ activity. No tool modes and no settings are needed for the basic case.
 **Done when** a first-time user locks onto someone without reading anything; covered by the
 existing selector tests plus a UI hit-test unit test.
 
-## Milestone 2: the cast
+## Milestone 2: the cast — implemented (profile persistence and global shortcuts still open)
 
 A *cast* is an ordered list of up to 6 people picked by clicking (shift-click or a "+" on the
 hover tag adds; a plain click still means "follow only this one").

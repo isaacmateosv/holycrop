@@ -194,6 +194,16 @@ export interface TrackedBox {
   bbox: BBox;
   score: number;
   isTarget: boolean;
+  /** Cast slot (from 1) when this person is in the cast. */
+  castSlot: number | null;
+}
+
+export interface CastMemberState {
+  slot: number;
+  label: string;
+  trackId: number | null;
+  visible: boolean;
+  active: boolean;
 }
 
 export interface AimPoint {
@@ -219,6 +229,7 @@ export interface TargetState {
   targetId: number | null;
   confidence: number;
   boxes: TrackedBox[];
+  cast: CastMemberState[];
   sceneCut: SceneCutScore;
   inferenceMs: number;
   analysisMs: number;
@@ -257,7 +268,13 @@ export type LockCommand =
   | { type: "pickColorAt"; point: NormPoint }
   | { type: "lockColor"; lock: ColorLock }
   | { type: "setHome"; point: NormPoint | null }
-  | { type: "recenter" };
+  | { type: "recenter" }
+  | { type: "castAdd"; id: number }
+  | { type: "castRemove"; slot: number }
+  | { type: "castCue"; slot: number }
+  | { type: "castRename"; slot: number; label: string }
+  | { type: "castMove"; slot: number; to: number }
+  | { type: "castClear" };
 
 export interface CaptureDevice {
   id: string;

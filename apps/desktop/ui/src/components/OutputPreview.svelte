@@ -38,7 +38,8 @@
   function onclick(e: MouseEvent): void {
     if (!studio.running) return;
     const hit = personAt(e);
-    if (hit) void studio.lock({ type: "lockTrack", id: hit.id });
+    if (hit && e.shiftKey) void studio.lock({ type: "castAdd", id: hit.id });
+    else if (hit) void studio.lock({ type: "lockTrack", id: hit.id });
     else if (studio.following) void studio.lock({ type: "auto" });
   }
 
@@ -113,7 +114,9 @@
       <div
         class="h-full w-full"
         style:cursor={hovered !== null ? "pointer" : "default"}
-        title={studio.running ? "Click a person to follow them" : undefined}
+        title={studio.running
+          ? "Click a person to follow them, Shift-click to add them to the cast"
+          : undefined}
         {onclick}
         onmousemove={(e) => (hovered = studio.running ? (personAt(e)?.id ?? null) : null)}
         onmouseleave={() => (hovered = null)}

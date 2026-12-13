@@ -3,6 +3,7 @@
   import { studio, type EditorTool } from "../lib/studio.svelte";
   import type { CaptureStatus, NormRect, TrackedBox, ZonePreset } from "../lib/types";
   import Icon, { type IconName } from "./Icon.svelte";
+  import CastBar from "./CastBar.svelte";
   import TelemetryHud from "./TelemetryHud.svelte";
 
   const ZONE_PRESETS: { id: ZonePreset; label: string }[] = [
@@ -17,7 +18,7 @@
       label: "Adjust Zone",
       short: "Zone",
       icon: "move",
-      hint: "Click a person to follow them. Drag the red box to move it, its corners to resize, or drag anywhere to draw a new zone.",
+      hint: "Click a person to follow them; Shift-click to add them to the cast (keys 1–6 switch). Drag the red box to move or resize the zone.",
     },
     {
       id: "color",
@@ -67,6 +68,7 @@
   const notice = $derived(studio.running ? (studio.live?.target?.notice ?? null) : null);
   const capture = $derived(studio.running ? (studio.live?.capture ?? null) : null);
   const out = $derived(outputSize(studio.profile.aspect, studio.profile.output.width));
+  const castLabel = (slot: number) => studio.cast[slot - 1]?.label ?? "";
 
   // Draw the newest frame (live preview or still) into the canvas.
   $effect(() => {
@@ -205,7 +207,9 @@
     if (current.kind === "move" && studio.running) {
       // A click (no drag) inside the zone: follow the person under it, or go back to
       // automatic when the click lands on nobody.
-      if (current.pick !== null) void studio.lock({ type: "lockTrack", id: current.pick });
+      if (current.pick !== null && e.shiftKey)
+        void studio.lock({ type: "castAdd", id: current.pick });
+      else if (current.pick !== null) void studio.lock({ type: "lockTrack", id: current.pick });
       else if (studio.following) void studio.lock({ type: "auto" });
       return;
     }
@@ -479,10 +483,12 @@
               font-weight={box.isTarget || box.id === hovered ? 600 : 400}
               fill={box.isTarget ? "var(--color-frame-green)" : "white"}
             >
-              {#if box.isTarget && studio.following}
+              {#if box.castSlot !== null}
+                {box.castSlot} · {castLabel(box.castSlot)}{box.isTarget ? " · following" : ""}
+              {:else if box.isTarget && studio.following}
                 Following · Esc for auto
               {:else if box.id === hovered && !box.isTarget}
-                Click to follow
+                Click to follow · Shift-click to add to cast
               {:else if box.isTarget}
                 Auto
               {/if}
@@ -593,6 +599,8 @@
       {/if}
     </div>
   </div>
+
+  <CastBar />
 
   <!-- Hint / geometry line -->
   <div

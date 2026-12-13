@@ -8,6 +8,7 @@ use std::time::Duration;
 use arc_swap::ArcSwapOption;
 use serde::{Serialize, Serializer};
 
+use crate::cast::CastMemberState;
 use crate::detect::BBox;
 use crate::gimbal::AimPoint;
 use crate::scene_cut::SceneCutScore;
@@ -21,6 +22,8 @@ pub struct TrackedBox {
     pub bbox: BBox,
     pub score: f32,
     pub is_target: bool,
+    /// Cast slot (from 1) when this person is in the cast.
+    pub cast_slot: Option<u8>,
 }
 
 /// Result of analysing one frame, published atomically for the 60 FPS render loop and the UI.
@@ -41,6 +44,8 @@ pub struct TargetState {
     pub confidence: f32,
     /// Confirmed tracks inside the Red Zone.
     pub boxes: Vec<TrackedBox>,
+    /// The cast, in priority order (empty when none was picked).
+    pub cast: Vec<CastMemberState>,
     pub scene_cut: SceneCutScore,
     /// Detector time for this frame.
     pub inference_ms: f32,
@@ -175,7 +180,9 @@ mod tests {
                 bbox: BBox::new(0.0, 0.0, 10.0, 20.0),
                 score: 0.9,
                 is_target: true,
+                cast_slot: None,
             }],
+            cast: Vec::new(),
             scene_cut: SceneCutScore::default(),
             inference_ms: 4.0,
             analysis_ms: 5.0,
