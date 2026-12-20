@@ -15,6 +15,15 @@
     "virtual-camera",
   ];
 
+  const OUTPUT_HINTS: Partial<Record<OutputKind, string>> = {
+    syphon: "OBS and other Mac video apps",
+    spout2: "OBS and other Windows video apps",
+    v4l2loopback: "Linux virtual webcam device",
+    srt: "Low-latency stream on this computer",
+    "shared-memory": "Fastest path into OBS (needs the plugin)",
+    "virtual-camera": "Shows up as a webcam in Zoom, Meet…",
+  };
+
   const supported = $derived(
     QUICK.filter((kind) => studio.status?.outputs.find((o) => o.kind === kind)?.supported ?? false),
   );
@@ -75,30 +84,24 @@
         </button>
       {/if}
 
-      <div class="flex flex-wrap gap-1.5" role="group" aria-label="Outputs">
+      <section class="space-y-1 pt-1" aria-labelledby="send-to">
+        <h3 id="send-to" class="field-label">Send to</h3>
         {#each supported as kind (kind)}
-          <button
-            type="button"
-            class="btn px-2 py-1 text-[11px]"
-            class:btn-active={enabled.includes(kind)}
-            aria-pressed={enabled.includes(kind)}
-            onclick={() => toggle(kind)}
-          >
-            {#if enabled.includes(kind)}<Icon name="check" size={12} />{/if}
-            {OUTPUT_LABELS[kind]}
-          </button>
+          <label class="out-row">
+            <span class="min-w-0">
+              <span class="block truncate text-xs text-studio-100">{OUTPUT_LABELS[kind]}</span>
+              <span class="hint block truncate">{OUTPUT_HINTS[kind]}</span>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              class="toggle"
+              checked={enabled.includes(kind)}
+              onchange={() => toggle(kind)}
+            />
+          </label>
         {/each}
-        <button
-          type="button"
-          class="btn px-2 py-1 text-[11px]"
-          class:btn-active={studio.record}
-          aria-pressed={studio.record}
-          title="Also record the vertical output to an MP4 file"
-          onclick={() => (studio.record = !studio.record)}
-        >
-          <Icon name="record" size={12} /> Record
-        </button>
-      </div>
+      </section>
 
       <button
         type="button"
@@ -109,7 +112,7 @@
           : "Enable an output OBS can read first"}
         onclick={() => studio.connectObs()}
       >
-        <Icon name="monitor" /> Connect to OBS (1-Click Setup)
+        <Icon name="monitor" /> Connect to OBS
       </button>
       {#if studio.obsNeedsPassword}
         <form
@@ -130,6 +133,26 @@
         </form>
         <p class="hint">OBS → Tools → WebSocket Server Settings. Kept in memory only.</p>
       {/if}
+
+      <section class="space-y-1 border-t border-studio-700 pt-2" aria-labelledby="record-label">
+        <h3 id="record-label" class="field-label">Recording</h3>
+        <label class="out-row">
+          <span class="flex min-w-0 items-center gap-2">
+            <span class="rec-dot" class:rec-on={studio.record}></span>
+            <span class="min-w-0">
+              <span class="block text-xs text-studio-100">Record to MP4</span>
+              <span class="hint block truncate">Saves the vertical output while live</span>
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            class="toggle"
+            checked={studio.record}
+            onchange={(e) => (studio.record = e.currentTarget.checked)}
+          />
+        </label>
+      </section>
     </div>
   {/if}
 
@@ -180,3 +203,33 @@
     </div>
   {/if}
 </div>
+
+<style>
+  .out-row {
+    display: flex;
+    cursor: pointer;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    border-radius: 0.375rem;
+    padding: 0.25rem 0.375rem;
+    margin-inline: -0.375rem;
+  }
+
+  .out-row:hover {
+    background-color: var(--color-studio-800);
+  }
+
+  .rec-dot {
+    width: 0.625rem;
+    height: 0.625rem;
+    flex-shrink: 0;
+    border-radius: 999px;
+    border: 1.5px solid var(--color-studio-400);
+  }
+
+  .rec-on {
+    border-color: var(--color-zone-red);
+    background-color: var(--color-zone-red);
+  }
+</style>

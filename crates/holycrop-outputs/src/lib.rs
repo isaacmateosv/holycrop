@@ -244,8 +244,8 @@ fn host_app_name() -> String {
         .unwrap_or_else(|| String::from("Holy Crop"))
 }
 
-/// Builds a live sink. Sinks that may block (network encoders) are wrapped in a
-/// [`ThreadedSink`] so they can never stall the 60 FPS render loop.
+/// Builds a live sink. Every sink runs on its own thread ([`ThreadedSink`]): pixel conversion,
+/// GPU uploads and network encoders must never stall the 60 FPS render loop.
 pub fn build_sink(
     config: &SinkConfig,
     ctx: &SinkContext,
@@ -260,26 +260,27 @@ pub fn build_sink(
         return Ok(Box::new(ThreadedSink::new(Box::new(sink))));
     }
     match config {
-        SinkConfig::SharedMemory { name } => Ok(Box::new(
-            shm::SharedMemorySink::new(name).map_err(|e| OutputError::Failed(e.to_string()))?,
-        )),
-        SinkConfig::VirtualCamera { name } => Ok(Box::new(
-            shm::SharedMemorySink::new(name).map_err(|e| OutputError::Failed(e.to_string()))?,
-        )),
+        SinkConfig::SharedMemory { name } | SinkConfig::VirtualCamera { name } => {
+            Ok(threaded(shm::SharedMemorySink::new(name).map_err(failed)?))
+        }
         #[cfg(target_os = "macos")]
-        SinkConfig::Syphon { name } => Ok(Box::new(
-            syphon::SyphonSink::new(name).map_err(|e| OutputError::Failed(e.to_string()))?,
-        )),
+        SinkConfig::Syphon { name } => Ok(threaded(syphon::SyphonSink::new(name).map_err(failed)?)),
         #[cfg(target_os = "windows")]
-        SinkConfig::Spout2 { name } => Ok(Box::new(
-            spout::SpoutSink::new(name).map_err(|e| OutputError::Failed(e.to_string()))?,
-        )),
+        SinkConfig::Spout2 { name } => Ok(threaded(spout::SpoutSink::new(name).map_err(failed)?)),
         #[cfg(target_os = "linux")]
         SinkConfig::V4l2Loopback { device } => Ok(Box::new(ThreadedSink::new(Box::new(
             v4l2::V4l2LoopbackSink::new(device),
         )))),
         _ => Err(OutputError::Unsupported(kind)),
     }
+}
+
+fn threaded(sink: impl FrameSink + 'static) -> Box<dyn FrameSink> {
+    Box::new(ThreadedSink::new(Box::new(sink)))
+}
+
+fn failed(err: impl std::fmt::Display) -> OutputError {
+    OutputError::Failed(err.to_string())
 }
 
 #[cfg(test)]

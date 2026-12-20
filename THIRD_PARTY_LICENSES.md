@@ -8,7 +8,7 @@ See [LICENSING.md](LICENSING.md) for how Holy Crop's own licences fit together.
 
 | Licence | Packages |
 |---|---|
-| MIT OR Apache-2.0 | 289 |
+| MIT OR Apache-2.0 | 293 |
 | MIT | 171 |
 | Apache-2.0 OR MIT | 62 |
 | MIT/Apache-2.0 | 22 |
@@ -208,6 +208,8 @@ Licence text: [L14](#l14)
 * **cpufeatures 0.3.1** — MIT OR Apache-2.0 — RustCrypto Developers — <https://github.com/RustCrypto/utils> — [L27](#l27), [L62](#l62)
 * **crc32fast 1.5.6** — MIT OR Apache-2.0 — Sam Rijs, Alex Crichton — <https://github.com/srijs/rust-crc32fast> — [L24](#l24), [L69](#l69)
 * **crossbeam-channel 0.5.17** — MIT OR Apache-2.0 — the authors — <https://github.com/crossbeam-rs/crossbeam> — [L27](#l27), [L70](#l70), [L71](#l71)
+* **crossbeam-deque 0.8.8** — MIT OR Apache-2.0 — the authors — <https://github.com/crossbeam-rs/crossbeam> — [L27](#l27), [L70](#l70)
+* **crossbeam-epoch 0.9.21** — MIT OR Apache-2.0 — the authors — <https://github.com/crossbeam-rs/crossbeam> — [L27](#l27), [L70](#l70)
 * **crossbeam-utils 0.8.23** — MIT OR Apache-2.0 — the authors — <https://github.com/crossbeam-rs/crossbeam> — [L27](#l27), [L70](#l70)
 * **crypto-common 0.1.7** — MIT OR Apache-2.0 — RustCrypto Developers — <https://github.com/RustCrypto/traits> — [L27](#l27), [L72](#l72)
 * **crypto-common 0.2.2** — MIT OR Apache-2.0 — RustCrypto Developers — <https://github.com/RustCrypto/traits> — [L27](#l27), [L73](#l73)
@@ -507,6 +509,8 @@ Licence text: [L14](#l14)
 * **rand_core 0.10.1** — MIT OR Apache-2.0 — The Rand Project Developers — <https://github.com/rust-random/rand_core> — [L205](#l205), [L206](#l206), [L207](#l207)
 * **raw-window-handle 0.6.2** — MIT OR Apache-2.0 OR Zlib — Osspial — <https://github.com/rust-windowing/raw-window-handle> — [L26](#l26), [L208](#l208), [L209](#l209)
 * **rawpointer 0.2.1** — MIT/Apache-2.0 — bluss — <https://github.com/bluss/rawpointer/> — [L27](#l27), [L92](#l92)
+* **rayon 1.12.0** — MIT OR Apache-2.0 — the authors — <https://github.com/rayon-rs/rayon> — [L27](#l27), [L167](#l167)
+* **rayon-core 1.13.0** — MIT OR Apache-2.0 — the authors — <https://github.com/rayon-rs/rayon> — [L27](#l27), [L167](#l167)
 * **redox_syscall 0.5.18** — MIT — Jeremy Soller — <https://gitlab.redox-os.org/redox-os/syscall> — [L210](#l210)
 * **redox_users 0.5.3** — MIT — Jose Narvaez, Wesley Hershberger — <https://gitlab.redox-os.org/redox-os/users> — [L211](#l211)
 * **ref-cast 1.0.27** — MIT OR Apache-2.0 — David Tolnay — <https://github.com/dtolnay/ref-cast> — [L26](#l26), [L17](#l17)

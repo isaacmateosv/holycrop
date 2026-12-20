@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use super::{FrameSource, SourceError};
+use super::{FrameSource, Interrupt, SourceError};
 use crate::frame::Frame;
 use crate::geometry::Size;
 use crate::target::LatestSlot;
@@ -52,6 +52,10 @@ pub struct GrabberConfig {
     /// Uniform frames (blank / placeholder images some USB cameras such as Canon DSLRs emit
     /// while negotiating access) are skipped for this long after (re)connecting.
     pub warmup: Duration,
+    /// A source that delivers nothing for this long after connecting is restarted…
+    pub first_frame_timeout: Duration,
+    /// …and so is one that stops delivering for this long once live.
+    pub stall_timeout: Duration,
 }
 
 impl Default for GrabberConfig {
@@ -59,6 +63,8 @@ impl Default for GrabberConfig {
         Self {
             reconnect: ReconnectPolicy::default(),
             warmup: Duration::from_secs(6),
+            first_frame_timeout: Duration::from_secs(10),
+            stall_timeout: Duration::from_secs(5),
         }
     }
 }
@@ -126,13 +132,48 @@ impl CaptureStats {
     }
 }
 
+/// What the watchdog and `stop` need to abort a read blocked on a stalled source.
+#[derive(Default)]
+struct Liveness {
+    /// Interrupts the source currently being read.
+    interrupt: Mutex<Option<Interrupt>>,
+    /// Milliseconds since the grabber started at which the current session opened, and at
+    /// which it last delivered a frame (`0` = none yet).
+    opened_ms: AtomicU64,
+    last_frame_ms: AtomicU64,
+    /// Set when the watchdog aborted the session (so the end of stream means a drop).
+    tripped: AtomicBool,
+}
+
+impl Liveness {
+    fn interrupt(&self) {
+        let handle = self
+            .interrupt
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(handle) = handle {
+            handle();
+        }
+    }
+
+    fn set_interrupt(&self, handle: Option<Interrupt>) {
+        *self
+            .interrupt
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = handle;
+    }
+}
+
 /// Handle to the capture thread.
 pub struct LatestFrameGrabber {
     slot: Arc<LatestSlot<Frame>>,
     status: Arc<Mutex<CaptureStatus>>,
     stats: Arc<CaptureStats>,
     stop: Arc<AtomicBool>,
+    liveness: Arc<Liveness>,
     handle: Option<JoinHandle<()>>,
+    watchdog: Option<JoinHandle<()>>,
 }
 
 impl std::fmt::Debug for LatestFrameGrabber {
@@ -150,17 +191,29 @@ impl LatestFrameGrabber {
         let status = Arc::new(Mutex::new(CaptureStatus::Connecting));
         let stats = Arc::new(CaptureStats::default());
         let stop = Arc::new(AtomicBool::new(false));
+        let liveness = Arc::new(Liveness::default());
+        let clock = Instant::now();
         let worker = Worker {
             slot: Arc::clone(&slot),
             status: Arc::clone(&status),
             stats: Arc::clone(&stats),
             stop: Arc::clone(&stop),
+            liveness: Arc::clone(&liveness),
+            clock,
             config,
         };
         let handle = thread::Builder::new()
             .name(String::from("holycrop-capture"))
             .spawn(move || worker.run(opener))
             .ok();
+        let watchdog = {
+            let (stop, liveness) = (Arc::clone(&stop), Arc::clone(&liveness));
+            let timeouts = (config.first_frame_timeout, config.stall_timeout);
+            thread::Builder::new()
+                .name(String::from("holycrop-capture-watchdog"))
+                .spawn(move || watch(&stop, &liveness, clock, timeouts))
+                .ok()
+        };
         if handle.is_none() {
             set(
                 &status,
@@ -174,7 +227,9 @@ impl LatestFrameGrabber {
             status,
             stats,
             stop,
+            liveness,
             handle,
+            watchdog,
         }
     }
 
@@ -209,7 +264,12 @@ impl LatestFrameGrabber {
 
     fn shutdown(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(handle) = self.handle.take() {
+        // A read blocked on a device that never delivers would otherwise hang the join.
+        self.liveness.interrupt();
+        for handle in [self.handle.take(), self.watchdog.take()]
+            .into_iter()
+            .flatten()
+        {
             let _ = handle.join();
         }
     }
@@ -232,6 +292,8 @@ struct Worker {
     status: Arc<Mutex<CaptureStatus>>,
     stats: Arc<CaptureStats>,
     stop: Arc<AtomicBool>,
+    liveness: Arc<Liveness>,
+    clock: Instant,
     config: GrabberConfig,
 }
 
@@ -241,9 +303,45 @@ enum SessionEnd {
     Dropped(String),
 }
 
+/// Restarts a session whose source stopped delivering frames (a device that never starts,
+/// for example because camera access was granted after it opened, or one that stalls).
+fn watch(
+    stop: &AtomicBool,
+    liveness: &Liveness,
+    clock: Instant,
+    (first_frame_timeout, stall_timeout): (Duration, Duration),
+) {
+    while !stop.load(Ordering::Relaxed) {
+        thread::sleep(Duration::from_millis(250));
+        let now = clock.elapsed().as_millis() as u64;
+        let opened = liveness.opened_ms.load(Ordering::Relaxed);
+        if opened == 0 || liveness.tripped.load(Ordering::Relaxed) {
+            continue;
+        }
+        let last = liveness.last_frame_ms.load(Ordering::Relaxed);
+        let stalled = if last == 0 {
+            now.saturating_sub(opened) > first_frame_timeout.as_millis() as u64
+        } else {
+            now.saturating_sub(last) > stall_timeout.as_millis() as u64
+        };
+        if stalled {
+            tracing::warn!(
+                first_frame = last == 0,
+                "source stopped delivering frames; restarting it"
+            );
+            liveness.tripped.store(true, Ordering::Relaxed);
+            liveness.interrupt();
+        }
+    }
+}
+
 impl Worker {
+    fn now_ms(&self) -> u64 {
+        (self.clock.elapsed().as_millis() as u64).max(1)
+    }
+
     fn run(self, mut opener: SourceOpener) {
-        let clock = Instant::now();
+        let clock = self.clock;
         let mut seq = 0u64;
         let mut failures = 0u32;
         loop {
@@ -255,11 +353,26 @@ impl Worker {
             let reason = match opener() {
                 Ok(mut source) => {
                     failures = 0;
-                    match self.session(source.as_mut(), clock, &mut seq) {
+                    self.liveness.set_interrupt(source.interrupt_handle());
+                    self.liveness.tripped.store(false, Ordering::Relaxed);
+                    self.liveness.last_frame_ms.store(0, Ordering::Relaxed);
+                    self.liveness
+                        .opened_ms
+                        .store(self.now_ms(), Ordering::Relaxed);
+                    let end = self.session(source.as_mut(), clock, &mut seq);
+                    self.liveness.opened_ms.store(0, Ordering::Relaxed);
+                    self.liveness.set_interrupt(None);
+                    let tripped = self.liveness.tripped.swap(false, Ordering::Relaxed);
+                    match end {
+                        _ if self.stop.load(Ordering::Relaxed) => {
+                            set(&self.status, CaptureStatus::Stopped);
+                            return;
+                        }
                         SessionEnd::Stopped => {
                             set(&self.status, CaptureStatus::Stopped);
                             return;
                         }
+                        _ if tripped => String::from("the source stopped delivering frames"),
                         SessionEnd::Ended => {
                             set(&self.status, CaptureStatus::Ended);
                             return;
@@ -321,7 +434,12 @@ impl Worker {
                 return SessionEnd::Stopped;
             }
             let frame = match source.next_frame() {
-                Ok(Some(frame)) => frame,
+                Ok(Some(frame)) => {
+                    self.liveness
+                        .last_frame_ms
+                        .store(self.now_ms(), Ordering::Relaxed);
+                    frame
+                }
                 Ok(None) => return SessionEnd::Ended,
                 Err(err) => return SessionEnd::Dropped(err.to_string()),
             };
@@ -455,7 +573,111 @@ mod tests {
                 max_delay: Duration::from_millis(40),
             },
             warmup: Duration::from_secs(2),
+            first_frame_timeout: Duration::from_millis(400),
+            stall_timeout: Duration::from_millis(400),
         }
+    }
+
+    /// A device that never delivers: `next_frame` blocks until interrupted.
+    struct Silent {
+        woken: Arc<(Mutex<bool>, std::sync::Condvar)>,
+    }
+
+    impl Silent {
+        fn new() -> Self {
+            Self {
+                woken: Arc::new((Mutex::new(false), std::sync::Condvar::new())),
+            }
+        }
+    }
+
+    impl FrameSource for Silent {
+        fn interrupt_handle(&self) -> Option<Interrupt> {
+            let woken = Arc::clone(&self.woken);
+            Some(Arc::new(move || {
+                let (flag, cv) = &*woken;
+                *flag.lock().unwrap() = true;
+                cv.notify_all();
+            }))
+        }
+        fn describe(&self) -> String {
+            String::from("silent")
+        }
+        fn size(&self) -> Size {
+            Size::new(64, 36)
+        }
+        fn fps(&self) -> f64 {
+            30.0
+        }
+        fn next_frame(&mut self) -> Result<Option<Frame>, SourceError> {
+            let (flag, cv) = &*self.woken;
+            let mut woken = flag.lock().unwrap();
+            while !*woken {
+                woken = cv.wait(woken).unwrap();
+            }
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn stop_does_not_hang_on_a_device_that_never_delivers() {
+        let config = GrabberConfig {
+            first_frame_timeout: Duration::from_secs(60),
+            ..fast_config()
+        };
+        let opener: SourceOpener = Box::new(|| Ok(Box::new(Silent::new()) as Box<dyn FrameSource>));
+        let grabber = LatestFrameGrabber::start(opener, config);
+        let status = wait_for(&grabber, |s| matches!(s, CaptureStatus::WarmingUp { .. }));
+        assert!(
+            matches!(status, CaptureStatus::WarmingUp { .. }),
+            "{status:?}"
+        );
+        let started = Instant::now();
+        grabber.stop();
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_silent_device_is_restarted_until_it_delivers() {
+        let opens = Arc::new(AtomicU64::new(0));
+        let counter = Arc::clone(&opens);
+        let opener: SourceOpener = Box::new(move || {
+            // The first two connections never deliver (camera access not granted yet).
+            if counter.fetch_add(1, Ordering::Relaxed) < 2 {
+                Ok(Box::new(Silent::new()) as Box<dyn FrameSource>)
+            } else {
+                struct Live(u64);
+                impl FrameSource for Live {
+                    fn describe(&self) -> String {
+                        String::from("live")
+                    }
+                    fn size(&self) -> Size {
+                        Size::new(64, 36)
+                    }
+                    fn fps(&self) -> f64 {
+                        30.0
+                    }
+                    fn next_frame(&mut self) -> Result<Option<Frame>, SourceError> {
+                        thread::sleep(Duration::from_millis(5));
+                        self.0 += 1;
+                        Ok(Some(textured(self.0)))
+                    }
+                }
+                Ok(Box::new(Live(0)) as Box<dyn FrameSource>)
+            }
+        });
+        let grabber = LatestFrameGrabber::start(opener, fast_config());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !matches!(grabber.status(), CaptureStatus::Live { .. }) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            matches!(grabber.status(), CaptureStatus::Live { .. }),
+            "{:?}",
+            grabber.status()
+        );
+        assert_eq!(opens.load(Ordering::Relaxed), 3);
+        grabber.stop();
     }
 
     #[test]

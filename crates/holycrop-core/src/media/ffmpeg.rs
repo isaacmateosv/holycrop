@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::io::{self, BufReader, BufWriter, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use schemars::JsonSchema;
@@ -800,7 +800,8 @@ pub fn reader_args(input: &MediaInput, size: Size, options: &ReaderOptions) -> V
 /// Decoder process streaming packed frames from FFmpeg's stdout.
 #[derive(Debug)]
 pub struct FfmpegReader {
-    guard: ChildGuard,
+    /// Shared so [`interrupt_handle`](Self::interrupt_handle) can kill a stalled FFmpeg.
+    guard: Arc<Mutex<ChildGuard>>,
     stdout: BufReader<ChildStdout>,
     stderr: Option<TailCollector>,
     size: Size,
@@ -841,7 +842,7 @@ impl FfmpegReader {
         let stderr = child.stderr.take().map(|e| TailCollector::spawn(e, 12));
         let fps = options.constant_fps.unwrap_or(fps).clamp(1.0, 240.0);
         Ok(Self {
-            guard: ChildGuard::new(child, "ffmpeg"),
+            guard: Arc::new(Mutex::new(ChildGuard::new(child, "ffmpeg"))),
             stdout: BufReader::with_capacity(
                 frame_len(size.width, size.height, options.format).min(1 << 24),
                 stdout,
@@ -898,7 +899,10 @@ impl FfmpegReader {
 
     /// Reaps FFmpeg at end of stream and turns a failed exit into an error with its stderr.
     fn finish_status(&mut self) -> Result<(), MediaError> {
-        let guard = std::mem::replace(&mut self.guard, ChildGuard::empty("ffmpeg"));
+        let guard = std::mem::replace(
+            &mut *self.guard.lock().unwrap_or_else(PoisonError::into_inner),
+            ChildGuard::empty("ffmpeg"),
+        );
         let status = guard.wait()?;
         let message = self
             .stderr
@@ -922,7 +926,21 @@ impl FfmpegReader {
     /// Stops decoding early.
     pub fn stop(&mut self) {
         self.done = true;
-        self.guard.kill();
+        self.guard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .kill();
+    }
+
+    /// Kills FFmpeg from another thread, so a read blocked on a stalled device returns.
+    /// Holds only a weak reference: it never keeps the process alive.
+    pub fn interrupt_handle(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let guard = Arc::downgrade(&self.guard);
+        Arc::new(move || {
+            if let Some(guard) = guard.upgrade() {
+                guard.lock().unwrap_or_else(PoisonError::into_inner).kill();
+            }
+        })
     }
 }
 

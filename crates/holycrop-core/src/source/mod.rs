@@ -89,9 +89,17 @@ impl SourceError {
     }
 }
 
+/// Aborts a blocked read from another thread (for example by killing the FFmpeg process).
+pub type Interrupt = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 /// A stream of frames. Sources are created and used on the capture thread, so they need not be
 /// `Send` (native camera handles often are not).
 pub trait FrameSource {
+    /// A handle another thread can call to abort a blocked [`next_frame`](Self::next_frame)
+    /// (it then returns an error or the end of the stream). `None` when reads cannot hang.
+    fn interrupt_handle(&self) -> Option<Interrupt> {
+        None
+    }
     /// Log-safe description (URLs redacted).
     fn describe(&self) -> String;
     fn size(&self) -> Size;

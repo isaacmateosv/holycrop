@@ -435,3 +435,41 @@
 .manual a {
   color: var(--color-led-blue);
 }
+
+/* On/off switch (checkbox with role="switch"). */
+.toggle {
+  appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 2rem;
+  height: 1.125rem;
+  margin-top: 0.05rem;
+  border-radius: 9999px;
+  background-color: var(--color-studio-600);
+  transition: background-color 120ms;
+}
+
+.toggle::after {
+  content: "";
+  position: absolute;
+  top: 0.125rem;
+  left: 0.125rem;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 9999px;
+  background-color: var(--color-studio-100);
+  transition: transform 120ms;
+}
+
+.toggle:checked {
+  background-color: var(--color-led-blue);
+}
+
+.toggle:checked::after {
+  transform: translateX(0.875rem);
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--color-led-blue);
+  outline-offset: 2px;
+}

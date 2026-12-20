@@ -38,6 +38,10 @@ impl FfmpegSource {
 }
 
 impl FrameSource for FfmpegSource {
+    fn interrupt_handle(&self) -> Option<super::Interrupt> {
+        Some(self.reader.interrupt_handle())
+    }
+
     fn describe(&self) -> String {
         self.description.clone()
     }
