@@ -346,30 +346,48 @@ pub enum AspectRatio {
     Portrait3x4,
     #[serde(rename = "1:1")]
     Square,
+    /// Widescreen TV, YouTube, most streaming.
+    #[serde(rename = "16:9")]
+    Landscape16x9,
+    #[serde(rename = "4:3")]
+    Landscape4x3,
+    /// Cinematic ultra-wide.
+    #[serde(rename = "21:9")]
+    Cinema21x9,
+    /// Free form: the crop is the Red Zone itself, whatever shape it is drawn.
+    #[serde(rename = "free")]
+    Free,
 }
 
 impl AspectRatio {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 8] = [
         Self::Portrait9x16,
         Self::Portrait4x5,
         Self::Portrait3x4,
         Self::Square,
+        Self::Landscape16x9,
+        Self::Landscape4x3,
+        Self::Cinema21x9,
+        Self::Free,
     ];
 
-    /// `(width, height)` terms of the ratio.
-    pub const fn terms(self) -> (u32, u32) {
+    /// `(width, height)` terms of the ratio; `None` for [`Self::Free`].
+    pub const fn terms(self) -> Option<(u32, u32)> {
         match self {
-            Self::Portrait9x16 => (9, 16),
-            Self::Portrait4x5 => (4, 5),
-            Self::Portrait3x4 => (3, 4),
-            Self::Square => (1, 1),
+            Self::Portrait9x16 => Some((9, 16)),
+            Self::Portrait4x5 => Some((4, 5)),
+            Self::Portrait3x4 => Some((3, 4)),
+            Self::Square => Some((1, 1)),
+            Self::Landscape16x9 => Some((16, 9)),
+            Self::Landscape4x3 => Some((4, 3)),
+            Self::Cinema21x9 => Some((21, 9)),
+            Self::Free => None,
         }
     }
 
-    /// Width divided by height.
-    pub fn value(self) -> f64 {
-        let (w, h) = self.terms();
-        f64::from(w) / f64::from(h)
+    /// Width divided by height; `None` for [`Self::Free`] (it follows the Red Zone).
+    pub fn value(self) -> Option<f64> {
+        self.terms().map(|(w, h)| f64::from(w) / f64::from(h))
     }
 
     pub const fn label(self) -> &'static str {
@@ -378,13 +396,42 @@ impl AspectRatio {
             Self::Portrait4x5 => "4:5",
             Self::Portrait3x4 => "3:4",
             Self::Square => "1:1",
+            Self::Landscape16x9 => "16:9",
+            Self::Landscape4x3 => "4:3",
+            Self::Cinema21x9 => "21:9",
+            Self::Free => "free",
         }
     }
+}
 
-    /// Output frame size for a given output width: `1080` → `1080×1920` for 9:16.
-    pub fn output_size(self, width: u32) -> Size {
-        let width = floor_even(width).max(2);
-        Size::new(width, round_even(f64::from(width) / self.value()))
+/// The shape of the Green viewport.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CropShape {
+    /// A fixed width : height ratio; the crop pans inside the Red Zone.
+    Ratio(f64),
+    /// The crop is the whole Red Zone (free-form output, no panning).
+    Zone,
+}
+
+impl From<AspectRatio> for CropShape {
+    fn from(aspect: AspectRatio) -> Self {
+        aspect.value().map_or(Self::Zone, Self::Ratio)
+    }
+}
+
+/// Output frame size whose *short* edge is `short_edge` and whose shape is `ratio` (width /
+/// height): `1080` gives `1080×1920` at 9:16 and `1920×1080` at 16:9. Both sides are even.
+pub fn output_size(ratio: f64, short_edge: u32) -> Size {
+    let ratio = if ratio.is_finite() && ratio > 0.0 {
+        ratio.clamp(0.1, 10.0)
+    } else {
+        1.0
+    };
+    let short = floor_even(short_edge).max(2);
+    if ratio >= 1.0 {
+        Size::new(round_even(f64::from(short) * ratio), short)
+    } else {
+        Size::new(short, round_even(f64::from(short) / ratio))
     }
 }
 
@@ -415,8 +462,8 @@ pub struct ViewportGeometry {
     pub rail_x: (f64, f64),
     /// Allowed range of the viewport's top edge (a single point unless the crop is width-limited).
     pub rail_y: (f64, f64),
-    /// The aspect ratio the crop was resolved for.
-    pub aspect: AspectRatio,
+    /// The crop shape it was resolved for.
+    pub shape: CropShape,
 }
 
 impl ViewportGeometry {
@@ -424,11 +471,14 @@ impl ViewportGeometry {
     ///
     /// `crop_h = red_h` and `crop_w = round_even(red_h × aspect)`; when the zone is narrower than
     /// that, the crop becomes width-limited (`crop_w = even(red_w)`) and gains vertical travel.
+    ///
+    /// [`CropShape::Zone`] (free form) makes the crop the whole Red Zone.
     pub fn resolve(
         canvas: Size,
         zone: NormRect,
-        aspect: AspectRatio,
+        shape: impl Into<CropShape>,
     ) -> Result<Self, GeometryError> {
+        let shape = shape.into();
         if canvas.width < 2 || canvas.height < 2 {
             return Err(GeometryError::CanvasTooSmall {
                 width: canvas.width,
@@ -444,15 +494,25 @@ impl ViewportGeometry {
             });
         }
 
-        let ratio = aspect.value();
         let max_w = floor_even(red.width);
         let max_h = floor_even(red.height);
-        let mut crop_h = max_h;
-        let mut crop_w = round_even(f64::from(crop_h) * ratio);
-        if crop_w > max_w {
-            crop_w = max_w;
-            crop_h = round_even(f64::from(crop_w) / ratio).min(max_h);
-        }
+        let (crop_w, crop_h) = match shape {
+            CropShape::Zone => (max_w, max_h),
+            CropShape::Ratio(ratio) => {
+                let ratio = if ratio.is_finite() && ratio > 0.0 {
+                    ratio
+                } else {
+                    9.0 / 16.0
+                };
+                let mut crop_h = max_h;
+                let mut crop_w = round_even(f64::from(crop_h) * ratio);
+                if crop_w > max_w {
+                    crop_w = max_w;
+                    crop_h = round_even(f64::from(crop_w) / ratio).min(max_h);
+                }
+                (crop_w, crop_h)
+            }
+        };
 
         let rail_x = (
             f64::from(red.x),
@@ -468,7 +528,7 @@ impl ViewportGeometry {
             crop: Size::new(crop_w, crop_h),
             rail_x,
             rail_y,
-            aspect,
+            shape,
         })
     }
 
@@ -540,7 +600,7 @@ mod tests {
 
     const HD: Size = Size::new(1920, 1080);
 
-    fn resolve(canvas: Size, zone: NormRect, aspect: AspectRatio) -> ViewportGeometry {
+    fn resolve(canvas: Size, zone: NormRect, aspect: impl Into<CropShape>) -> ViewportGeometry {
         ViewportGeometry::resolve(canvas, zone, aspect).unwrap()
     }
 
@@ -698,26 +758,37 @@ mod tests {
     #[test]
     fn output_sizes_match_social_presets() {
         assert_eq!(
-            AspectRatio::Portrait9x16.output_size(1080),
+            output_size(AspectRatio::Landscape16x9.value().unwrap(), 1080),
+            Size::new(1920, 1080)
+        );
+        assert_eq!(
+            output_size(AspectRatio::Landscape16x9.value().unwrap(), 2160),
+            Size::new(3840, 2160)
+        );
+        assert_eq!(
+            output_size(AspectRatio::Portrait9x16.value().unwrap(), 1080),
             Size::new(1080, 1920)
         );
         assert_eq!(
-            AspectRatio::Portrait9x16.output_size(720),
+            output_size(AspectRatio::Portrait9x16.value().unwrap(), 720),
             Size::new(720, 1280)
         );
         assert_eq!(
-            AspectRatio::Portrait9x16.output_size(2160),
+            output_size(AspectRatio::Portrait9x16.value().unwrap(), 2160),
             Size::new(2160, 3840)
         );
         assert_eq!(
-            AspectRatio::Portrait4x5.output_size(1080),
+            output_size(AspectRatio::Portrait4x5.value().unwrap(), 1080),
             Size::new(1080, 1350)
         );
         assert_eq!(
-            AspectRatio::Portrait3x4.output_size(1080),
+            output_size(AspectRatio::Portrait3x4.value().unwrap(), 1080),
             Size::new(1080, 1440)
         );
-        assert_eq!(AspectRatio::Square.output_size(1081), Size::new(1080, 1080));
+        assert_eq!(
+            output_size(AspectRatio::Square.value().unwrap(), 1081),
+            Size::new(1080, 1080)
+        );
     }
 
     #[test]
@@ -729,6 +800,25 @@ mod tests {
         assert_eq!(round_even(f64::NAN), 2);
         assert_eq!(floor_even(1081), 1080);
         assert_eq!(floor_even(1080), 1080);
+    }
+
+    #[test]
+    fn free_form_crop_is_the_whole_zone() {
+        let zone = NormRect::new(0.1, 0.2, 0.5, 0.3).unwrap();
+        let g = resolve(HD, zone, AspectRatio::Free);
+        assert_eq!(g.crop, Size::new(960, 324));
+        assert_eq!(g.rail_x.0, g.rail_x.1);
+        assert_eq!(g.rail_y.0, g.rail_y.1);
+    }
+
+    #[test]
+    fn landscape_crop_from_a_landscape_zone_is_width_limited() {
+        let g = resolve(HD, NormRect::FULL, AspectRatio::Landscape16x9);
+        assert_eq!(g.crop, Size::new(1920, 1080));
+        let zone = NormRect::new(0.0, 0.0, 0.5, 1.0).unwrap();
+        let g = resolve(HD, zone, AspectRatio::Landscape16x9);
+        assert_eq!(g.crop, Size::new(960, 540));
+        assert!(g.is_width_limited());
     }
 
     #[test]

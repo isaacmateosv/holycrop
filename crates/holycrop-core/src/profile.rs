@@ -15,7 +15,10 @@ use thiserror::Error;
 use crate::analyzer::AnalyzerSettings;
 use crate::detect::DetectorSettings;
 use crate::fsutil::write_atomic;
-use crate::geometry::{AspectRatio, GeometryError, NormRect, Size};
+use crate::geometry::{
+    AspectRatio, CropShape, GeometryError, NormRect, Size, ViewportGeometry, floor_even,
+    output_size,
+};
 use crate::gimbal::GimbalParams;
 use crate::render::ScaleQuality;
 use crate::scene_cut::SceneCutParams;
@@ -70,8 +73,12 @@ pub enum AudioMode {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct OutputSettings {
-    /// Output width in pixels; the height follows the aspect ratio (1080 → 1080×1920 at 9:16).
+    /// Short edge of the output in pixels; the long edge follows the aspect ratio
+    /// (1080 → 1080×1920 at 9:16, 1920×1080 at 16:9). Ignored when `resolution` is set.
     pub width: u32,
+    /// Fixed output size (a standard resolution such as 1920×1080). The crop takes its shape,
+    /// overriding the aspect ratio; `None` sizes the output from the aspect and `width`.
+    pub resolution: Option<Size>,
     /// Optional frame-rate cap for live output and exports.
     pub fps_cap: Option<u32>,
     pub scale_quality: ScaleQuality,
@@ -86,6 +93,7 @@ impl Default for OutputSettings {
     fn default() -> Self {
         Self {
             width: 1080,
+            resolution: None,
             fps_cap: None,
             scale_quality: ScaleQuality::Balanced,
             encoder: EncoderPreference::Auto,
@@ -185,9 +193,41 @@ impl Profile {
         self
     }
 
-    /// Output frame size (even dimensions).
-    pub fn output_size(&self) -> Size {
-        self.aspect.output_size(self.output.width)
+    /// A fixed output resolution, made even and kept within 16..=7680 pixels per side.
+    pub fn fixed_resolution(&self) -> Option<Size> {
+        self.output.resolution.map(|s| {
+            let side = |v: u32| floor_even(v.clamp(16, 7680));
+            Size::new(side(s.width), side(s.height))
+        })
+    }
+
+    /// Shape of the Green viewport: the fixed resolution's ratio when one is set, otherwise the
+    /// aspect ratio (free form follows the Red Zone).
+    pub fn crop_shape(&self) -> CropShape {
+        match self.fixed_resolution() {
+            Some(size) => CropShape::Ratio(f64::from(size.width) / f64::from(size.height)),
+            None => self.aspect.into(),
+        }
+    }
+
+    /// Output frame size (even dimensions) for a resolved geometry.
+    pub fn output_size_for(&self, geometry: &ViewportGeometry) -> Size {
+        if let Some(size) = self.fixed_resolution() {
+            return size;
+        }
+        let ratio = self
+            .aspect
+            .value()
+            .unwrap_or_else(|| geometry.crop_w() / geometry.crop_h().max(1.0));
+        output_size(ratio, self.output.width)
+    }
+
+    /// Output frame size when the source is not known yet (free form assumes a 16:9 zone).
+    pub fn nominal_output_size(&self) -> Size {
+        if let Some(size) = self.fixed_resolution() {
+            return size;
+        }
+        output_size(self.aspect.value().unwrap_or(16.0 / 9.0), self.output.width)
     }
 
     /// Settings for an [`crate::analyzer::Analyzer`].
@@ -278,7 +318,7 @@ mod tests {
         assert_eq!(profile.name, "Minimal");
         assert_eq!(profile.aspect, AspectRatio::Square);
         assert_eq!(profile.gimbal, GimbalParams::default());
-        assert_eq!(profile.output_size(), Size::new(1080, 1080));
+        assert_eq!(profile.nominal_output_size(), Size::new(1080, 1080));
     }
 
     #[test]
@@ -304,7 +344,7 @@ mod tests {
             Err(ProfileError::OutputWidth(10))
         ));
         assert!(matches!(
-            Profile::from_json(r#"{"aspect": "21:9"}"#),
+            Profile::from_json(r#"{"aspect": "2:1"}"#),
             Err(ProfileError::Json(_))
         ));
     }
@@ -335,6 +375,44 @@ mod tests {
                 "profile JSON mentions {forbidden}"
             );
         }
+    }
+
+    #[test]
+    fn fixed_resolution_sets_the_shape_and_size() {
+        let mut profile = Profile::default();
+        profile.output.resolution = Some(Size::new(1921, 1080));
+        let geometry =
+            ViewportGeometry::resolve(Size::new(3840, 2160), NormRect::FULL, profile.crop_shape())
+                .unwrap();
+        assert_eq!(geometry.crop, Size::new(3840, 2160));
+        assert_eq!(profile.output_size_for(&geometry), Size::new(1920, 1080));
+    }
+
+    #[test]
+    fn free_form_output_follows_the_zone() {
+        let profile = Profile {
+            aspect: AspectRatio::Free,
+            red_zone: NormRect::new(0.0, 0.0, 1.0, 0.5).unwrap(),
+            ..Profile::default()
+        };
+        let geometry = ViewportGeometry::resolve(
+            Size::new(1920, 1080),
+            profile.red_zone,
+            profile.crop_shape(),
+        )
+        .unwrap();
+        assert_eq!(geometry.crop, Size::new(1920, 540));
+        // Short edge 1080: a 32:9 zone gives 3840×1080.
+        assert_eq!(profile.output_size_for(&geometry), Size::new(3840, 1080));
+    }
+
+    #[test]
+    fn landscape_profile_outputs_full_hd() {
+        let profile = Profile {
+            aspect: AspectRatio::Landscape16x9,
+            ..Profile::default()
+        };
+        assert_eq!(profile.nominal_output_size(), Size::new(1920, 1080));
     }
 
     /// Keeps `schemas/profile.v1.schema.json` in sync; regenerate with

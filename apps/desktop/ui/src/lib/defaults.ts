@@ -62,6 +62,7 @@ export const DEFAULT_PROFILE: Profile = {
   sceneCut: { enabled: true, sensitivity: 0.5, cooldownMs: 500 },
   output: {
     width: 1080,
+    resolution: null,
     fpsCap: null,
     scaleQuality: "balanced",
     encoder: "auto",

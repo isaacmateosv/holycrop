@@ -1,8 +1,8 @@
 # Holy Crop User Manual
 
 Holy Crop turns any wide video — a camera, a phone, a capture card, a video file, an online
-video or a live stream — into a smooth **vertical 9:16 video** that follows your speaker or
-performer like a camera operator would. Send it live to OBS Studio, or export vertical clips one
+video or a live stream — into a smooth **vertical 9:16 video** (or a horizontal, square or free-form one) that follows
+your speaker or performer like a camera operator would. Send it live to OBS Studio, or export vertical clips one
 at a time or overnight in a batch.
 
 ---
@@ -43,7 +43,7 @@ at a time or overnight in a batch.
    long events, **Outfit** (Pick Outfit Color) follows a
    clothing colour instead, and **Center** (Reset to Center) glides back to the middle.
 5. **Go.** For live sources click **Start Live Output (OBS)**; for files and online videos click
-   **Export Vertical Video** or **+ Add to Queue**.
+   **Export Video** or **+ Add to Queue**.
 
 The green rectangle shows exactly what your vertical video contains; the panel on the right shows
 the final picture.
@@ -65,7 +65,26 @@ the final picture.
 * **Profiles remember everything** — Red Zone, preset, colour lock, output settings — and work
   on any resolution (720p, 1080p, 4K), because positions are stored as fractions of the picture.
 
-Other aspect ratios (**4:5**, **3:4**, **1:1**) are in the framing section.
+### Output shapes and sizes
+
+The aspect buttons above the stage pick the shape of the Green Frame:
+
+* **Vertical and square:** **9:16** (TikTok, Reels, Shorts), **4:5**, **3:4**, **1:1**.
+* **Horizontal:** **16:9** (YouTube, TV, streaming), **4:3** and **21:9**. From a wide camera
+  with a full Red Zone, 16:9 shows the whole picture; draw a smaller Red Zone to get a tighter,
+  tracking horizontal shot that follows your subject.
+* **Free:** the output *is* the Red Zone, whatever shape you draw it. Use it for a fixed custom
+  crop of the main picture (a banner, a wide strip, an odd-sized screen). Shape it with the red
+  corner and edge handles, drag inside to move it, or **Alt-drag** to draw a new one (a plain
+  drag also draws a new one when the zone fills the whole picture).
+
+The output size comes from **Pro → Encoding → Resolution**:
+
+* **Auto 720p / 1080p / 1440p / 4K** sets the short side and follows the shape: 1080p is
+  1080×1920 at 9:16, 1920×1080 at 16:9, and in Free mode follows your Red Zone.
+* **A fixed resolution** (1920×1080, 1280×720, 3840×2160, 1080×1920, 1080×1350, 1080×1080 and
+  more) always outputs exactly that size; the Green Frame takes its shape, and a "Fixed" badge
+  appears next to the aspect buttons. Click any aspect button to go back to Auto sizing.
 
 ---
 
@@ -123,7 +142,7 @@ The first time, Holy Crop offers **Install Online Link Resolver** (yt-dlp). Clic
 
 * **Videos (VOD):** set **In** and **Out** on the timeline to keep only the part you want — for
   example a 60-second highlight of a two-hour service. Only that part is downloaded. Then
-  **Export Vertical Video** or **Add Clip to Batch Queue** (add several clips from the same
+  **Export Video** or **Add Clip to Batch Queue** (add several clips from the same
   video one after another).
 * **Live streams:** click **Start Preview**, then **Start Live Output (OBS)** to reframe the
   broadcast live into OBS — for example to restream a horizontal YouTube Live as a vertical
@@ -208,7 +227,7 @@ Switch to **Pro Mode** in the top bar to see every setting.
 * **Subject lock & fallback:** HSV ranges for the outfit lock, minimum colour coverage, how long
   to hold the shot when the subject disappears, and what to do next (stay, return to centre,
   switch to the next person, or go to your **home anchor** — set it by clicking the podium).
-* **Encoding & output:** resolution (720×1280, 1080×1920, 2160×3840), frame-rate cap, hardware
+* **Encoding & output:** resolution (Auto 720p–4K or a fixed standard size), frame-rate cap, hardware
   encoder (VideoToolbox, NVENC, VA-API, x264), bitrate, audio passthrough and audio delay.
 * **Telemetry HUD:** capture FPS, AI time, render time, output FPS and dropped frames. If the AI
   time is high, lower the input size or analysis rate; if render time is high, lower the output

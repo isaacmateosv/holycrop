@@ -30,7 +30,7 @@ export interface Size {
   height: number;
 }
 
-export type AspectRatio = "9:16" | "4:5" | "3:4" | "1:1";
+export type AspectRatio = "9:16" | "4:5" | "3:4" | "1:1" | "16:9" | "4:3" | "21:9" | "free";
 
 // ---------------------------------------------------------------------------------------------
 // Profile (holycrop_core::profile and friends)
@@ -136,7 +136,10 @@ export type EncoderPreference =
 export type AudioMode = "passthrough" | "aac" | "none";
 
 export interface OutputSettings {
+  /** Short edge of the output (1080 → 1080×1920 at 9:16, 1920×1080 at 16:9). */
   width: number;
+  /** Fixed output size; overrides the aspect ratio when set. */
+  resolution: Size | null;
   fpsCap: number | null;
   scaleQuality: ScaleQuality;
   encoder: EncoderPreference;

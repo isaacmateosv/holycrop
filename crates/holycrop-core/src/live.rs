@@ -467,15 +467,15 @@ impl Drop for LivePipeline {
 /// Caches the resolved geometry for the current frame size and profile.
 #[derive(Default)]
 struct GeometryCache {
-    key: Option<(Size, NormRect, crate::geometry::AspectRatio)>,
+    key: Option<(Size, NormRect, crate::geometry::CropShape)>,
     value: Option<ViewportGeometry>,
 }
 
 impl GeometryCache {
     fn get(&mut self, size: Size, profile: &Profile) -> Option<ViewportGeometry> {
-        let key = (size, profile.red_zone, profile.aspect);
+        let key = (size, profile.red_zone, profile.crop_shape());
         if self.key != Some(key) {
-            self.value = ViewportGeometry::resolve(size, profile.red_zone, profile.aspect)
+            self.value = ViewportGeometry::resolve(size, profile.red_zone, key.2)
                 .map_err(|err| tracing::warn!(error = %err, "invalid Red Zone for this source"))
                 .ok();
             self.key = Some(key);
@@ -621,7 +621,7 @@ fn render_loop(
         let target = targets.latest();
         let viewport = driver.step(&geom, target.as_deref(), frame.pts(), dt);
         viewports.publish(viewport);
-        let out_size = profile.output_size();
+        let out_size = profile.output_size_for(&geom);
         if let Err(err) = renderer.render_into(&frame, viewport, out_size, &mut buffer) {
             tracing::warn!(error = %err, "render failed");
             continue;

@@ -7,7 +7,13 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { DEFAULT_PRESETS, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "./defaults";
 import { baseName, isUrl, isVideoPath, safeStem, VIDEO_EXTENSIONS } from "./format";
-import { resolveGeometry, restingViewport, type ViewportGeometry } from "./geometry";
+import {
+  cropShape,
+  profileOutputSize,
+  resolveGeometry,
+  restingViewport,
+  type ViewportGeometry,
+} from "./geometry";
 import type {
   AppInfo,
   AppSettings,
@@ -195,8 +201,11 @@ class Studio {
 
   /** The Dual-Frame geometry for the current canvas, zone and aspect (`null`: zone too small). */
   geometry: ViewportGeometry | null = $derived(
-    resolveGeometry(this.frameSize, this.profile.redZone, this.profile.aspect),
+    resolveGeometry(this.frameSize, this.profile.redZone, cropShape(this.profile)),
   );
+
+  /** Output frame size for the current geometry (fixed resolution, aspect or free form). */
+  outputSize: Size = $derived(profileOutputSize(this.profile, this.geometry));
 
   /** Green viewport in source pixels: the engine's while live, else the resting position. */
   viewport: RectF | null = $derived.by(() => {
@@ -801,9 +810,9 @@ class Studio {
       this.toast("info", "Pick a video file or an online video first");
       return;
     }
-    const aspect = this.profile.aspect.replace(":", "x");
+    const aspect = `${this.outputSize.width}x${this.outputSize.height}`;
     const output = await save({
-      title: "Export vertical video",
+      title: "Export video",
       defaultPath: `${safeStem(this.title)}_${aspect}.mp4`,
       filters: [{ name: "MP4 video", extensions: ["mp4"] }],
     });

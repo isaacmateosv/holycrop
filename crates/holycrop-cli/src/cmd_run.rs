@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result, bail};
 use clap::Args;
 use holycrop_core::export::{ExportRequest, export};
+use holycrop_core::geometry::{AspectRatio, Size};
 use holycrop_core::live::{FrameSink, LiveConfig, LivePipeline, RecorderSink, ThreadedSink};
 use holycrop_core::media::ffmpeg::{FfmpegTools, MediaInput};
 use holycrop_core::media::ytdlp::format_expression;
@@ -37,7 +38,13 @@ pub struct RunArgs {
     /// Detector model id or `.onnx` path (`none` = fixed framing without AI).
     #[arg(long)]
     pub model: Option<String>,
-    /// Output video for exports (default: `<input>_<aspect>.mp4` in the current directory).
+    /// Output shape: 9:16, 4:5, 3:4, 1:1, 16:9, 4:3, 21:9 or free (the Red Zone itself).
+    #[arg(long, value_parser = parse_aspect)]
+    pub aspect: Option<AspectRatio>,
+    /// Fixed output resolution such as 1920x1080 (sets the shape too).
+    #[arg(long, value_parser = parse_resolution)]
+    pub resolution: Option<Size>,
+    /// Output video for exports (default: `<input>_<WxH>.mp4` in the current directory).
     #[arg(long, short)]
     pub output: Option<PathBuf>,
     /// Also write a debug-overlay video next to the export.
@@ -58,11 +65,18 @@ pub struct RunArgs {
 
 pub fn run(ctx: &Context, args: &RunArgs) -> Result<()> {
     let tools = ctx.tools()?;
-    let profile = load_profile(
+    let mut profile = load_profile(
         args.profile.as_deref(),
         args.preset.as_deref(),
         args.model.as_deref(),
     )?;
+    if let Some(aspect) = args.aspect {
+        profile.aspect = aspect;
+        profile.output.resolution = None;
+    }
+    if args.resolution.is_some() {
+        profile.output.resolution = args.resolution;
+    }
     let clip = ClipRange::from_timecodes(args.start.as_deref(), args.end.as_deref())?;
     match CliInput::parse(&args.input)? {
         CliInput::Camera(device) => {
@@ -192,10 +206,10 @@ fn run_export(
         );
     }
     let output = args.output.clone().unwrap_or_else(|| {
-        let name = holycrop_core::batch::sanitize_file_name(&format!(
-            "{stem}_{}",
-            profile.aspect.label().replace(':', "x")
-        ));
+        let name = holycrop_core::batch::sanitize_file_name(&format!("{stem}_{}", {
+            let size = profile.nominal_output_size();
+            format!("{}x{}", size.width, size.height)
+        }));
         PathBuf::from(name)
     });
     let detector = ctx.detector(&profile)?;
@@ -343,5 +357,42 @@ fn url_stem(url: &MediaUrl) -> String {
         String::from("video")
     } else {
         stem.to_owned()
+    }
+}
+
+fn parse_aspect(text: &str) -> Result<AspectRatio, String> {
+    AspectRatio::ALL
+        .into_iter()
+        .find(|a| a.label().eq_ignore_ascii_case(text.trim()))
+        .ok_or_else(|| String::from("use 9:16, 4:5, 3:4, 1:1, 16:9, 4:3, 21:9 or free"))
+}
+
+fn parse_resolution(text: &str) -> Result<Size, String> {
+    let (w, h) = text
+        .trim()
+        .split_once(['x', 'X', '×'])
+        .ok_or_else(|| String::from("use WIDTHxHEIGHT, e.g. 1920x1080"))?;
+    let side = |v: &str| {
+        v.trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|n| (16..=7680).contains(n))
+            .ok_or_else(|| String::from("each side must be 16..=7680 pixels"))
+    };
+    Ok(Size::new(side(w)?, side(h)?))
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    #[test]
+    fn parses_aspects_and_resolutions() {
+        assert_eq!(parse_aspect("16:9"), Ok(AspectRatio::Landscape16x9));
+        assert_eq!(parse_aspect("FREE"), Ok(AspectRatio::Free));
+        assert!(parse_aspect("2:1").is_err());
+        assert_eq!(parse_resolution("1920x1080"), Ok(Size::new(1920, 1080)));
+        assert!(parse_resolution("10x10").is_err());
+        assert!(parse_resolution("1920").is_err());
     }
 }

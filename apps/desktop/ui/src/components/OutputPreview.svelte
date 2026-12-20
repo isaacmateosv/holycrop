@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { aspectValue, outputSize } from "../lib/geometry";
   import { studio } from "../lib/studio.svelte";
   import type { TrackedBox } from "../lib/types";
 
@@ -7,14 +6,14 @@
   let boxW = $state(0);
   let boxH = $state(0);
 
-  const ratio = $derived(aspectValue(studio.profile.aspect));
+  const out = $derived(studio.outputSize);
+  const ratio = $derived(out.width / Math.max(1, out.height));
   /** The largest box of the output aspect that fits the available space. */
   const fit = $derived.by(() => {
     if (boxW <= 0 || boxH <= 0) return { w: 0, h: 0 };
     const h = Math.min(boxH, boxW / ratio);
     return { w: Math.floor(h * ratio), h: Math.floor(h) };
   });
-  const out = $derived(outputSize(studio.profile.aspect, studio.profile.output.width));
   const showingLive = $derived(studio.running && studio.liveOutput !== null);
   const boxes: TrackedBox[] = $derived(studio.running ? (studio.live?.target?.boxes ?? []) : []);
   let hovered = $state<number | null>(null);
@@ -92,7 +91,7 @@
 
 <div class="flex min-h-0 flex-1 flex-col items-center gap-2 p-3">
   <div class="flex w-full items-center justify-between">
-    <span class="field-label">Vertical output</span>
+    <span class="field-label">Output</span>
     <span class="chip">{out.width}×{out.height}</span>
   </div>
   <div
@@ -144,7 +143,7 @@
         <p
           class="absolute inset-0 flex items-center justify-center p-4 text-center text-xs text-studio-500"
         >
-          The vertical shot appears here.
+          The reframed shot appears here.
         </p>
       {/if}
     </div>

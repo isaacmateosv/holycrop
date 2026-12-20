@@ -134,8 +134,8 @@ pub fn export(
         &reader_options,
     )?;
     let source_size = reader.size();
-    let geometry = ViewportGeometry::resolve(source_size, profile.red_zone, profile.aspect)?;
-    let output_size = profile.output_size();
+    let geometry = ViewportGeometry::resolve(source_size, profile.red_zone, profile.crop_shape())?;
+    let output_size = profile.output_size_for(&geometry);
     let total_frames = expected_frames(info.duration_sec, request.clip, fps);
 
     let encoder = tools.choose_encoder(profile.output.encoder);

@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { OUTPUT_WIDTHS, outputSize } from "../../lib/geometry";
+  import {
+    aspectValue,
+    FIXED_RESOLUTIONS,
+    OUTPUT_WIDTHS,
+    profileOutputSize,
+  } from "../../lib/geometry";
   import { studio } from "../../lib/studio.svelte";
   import type { AudioMode, EncoderPreference, ScaleQuality } from "../../lib/types";
   import Select from "../ui/Select.svelte";
@@ -7,12 +12,45 @@
 
   const o = $derived(studio.profile.output);
 
-  const widths = $derived(
-    OUTPUT_WIDTHS.map((w) => {
-      const size = outputSize(studio.profile.aspect, w.width);
-      return { value: w.width, label: `${w.label} · ${size.width}×${size.height}` };
-    }),
+  /** One list: automatic sizes (shape from the aspect / Red Zone), then fixed resolutions. */
+  const sizes = $derived.by(() => {
+    const auto = OUTPUT_WIDTHS.map((w) => {
+      const size = profileOutputSize(
+        {
+          ...studio.profile,
+          output: { ...studio.profile.output, width: w.width, resolution: null },
+        },
+        studio.geometry,
+      );
+      const shape =
+        aspectValue(studio.profile.aspect) === null ? "free form" : studio.profile.aspect;
+      return {
+        value: `auto:${w.width}`,
+        label: `Auto ${w.label} · ${size.width}×${size.height} (${shape})`,
+      };
+    });
+    const fixed = FIXED_RESOLUTIONS.map((r) => ({
+      value: `fixed:${r.width}x${r.height}`,
+      label: `${r.width}×${r.height} · ${r.label}`,
+    }));
+    return [...auto, ...fixed];
+  });
+  const sizeValue = $derived(
+    o.resolution ? `fixed:${o.resolution.width}x${o.resolution.height}` : `auto:${o.width}`,
   );
+
+  function setSize(value: string): void {
+    const [kind, rest] = value.split(":");
+    studio.updateProfile((p) => {
+      if (kind === "fixed") {
+        const [w, h] = (rest ?? "").split("x").map(Number);
+        p.output.resolution = w && h ? { width: w, height: h } : null;
+      } else {
+        p.output.resolution = null;
+        p.output.width = Number(rest) || 1080;
+      }
+    });
+  }
   const FPS: { value: number | null; label: string }[] = [
     { value: null, label: "Same as the source" },
     { value: 24, label: "24 fps" },
@@ -45,9 +83,10 @@
 
 <Select
   label="Resolution"
-  value={o.width}
-  options={widths}
-  onchange={(v) => studio.updateProfile((p) => (p.output.width = v))}
+  value={sizeValue}
+  options={sizes}
+  hint="Auto follows the aspect ratio (or the Red Zone in Free mode); a fixed resolution sets the shape itself"
+  onchange={setSize}
 />
 <Select
   label="Frame rate (exports)"

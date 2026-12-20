@@ -1,7 +1,7 @@
 // Port of `holycrop_core::geometry::ViewportGeometry` so the editor draws exactly the Green
 // viewport the engine will use. Keep in sync with `crates/holycrop-core/src/geometry.rs`.
 
-import type { AspectRatio, NormPoint, NormRect, RectF, Size } from "./types";
+import type { AspectRatio, NormPoint, NormRect, Profile, RectF, Size } from "./types";
 
 /** Smallest Red Zone side, as a fraction of the canvas (`MIN_ZONE_FRACTION`). */
 export const MIN_ZONE_FRACTION = 0.02;
@@ -9,16 +9,43 @@ export const MIN_ZONE_FRACTION = 0.02;
 export const FULL_ZONE: NormRect = { x: 0, y: 0, w: 1, h: 1 };
 
 export const ASPECTS: { id: AspectRatio; label: string; hint: string }[] = [
-  { id: "9:16", label: "9:16", hint: "TikTok, Reels, Shorts" },
+  { id: "9:16", label: "9:16", hint: "Vertical: TikTok, Reels, Shorts" },
   { id: "4:5", label: "4:5", hint: "Instagram feed" },
   { id: "3:4", label: "3:4", hint: "Portrait" },
   { id: "1:1", label: "1:1", hint: "Square" },
+  { id: "16:9", label: "16:9", hint: "Horizontal: YouTube, TV, streaming" },
+  { id: "4:3", label: "4:3", hint: "Classic horizontal" },
+  { id: "21:9", label: "21:9", hint: "Cinematic ultra-wide" },
+  {
+    id: "free",
+    label: "Free",
+    hint: "Free form: the output is the Red Zone itself, any shape you draw",
+  },
 ];
 
-/** Width divided by height. */
-export function aspectValue(aspect: AspectRatio): number {
+/** Width divided by height; `null` for free form (it follows the Red Zone). */
+export function aspectValue(aspect: AspectRatio): number | null {
+  if (aspect === "free") return null;
   const [w, h] = aspect.split(":").map(Number);
   return (w ?? 9) / (h ?? 16);
+}
+
+/** `CropShape`: a width/height ratio, or `"zone"` (free form: the crop is the Red Zone). */
+export type CropShape = number | "zone";
+
+/** A fixed resolution made even and kept within 16..=7680 (`Profile::fixed_resolution`). */
+export function fixedResolution(profile: Profile): Size | null {
+  const r = profile.output.resolution;
+  if (!r) return null;
+  const side = (v: number) => floorEven(Math.min(7680, Math.max(16, v)));
+  return { width: side(r.width), height: side(r.height) };
+}
+
+/** `Profile::crop_shape`: the fixed resolution's ratio, else the aspect ratio. */
+export function cropShape(profile: Profile): CropShape {
+  const fixed = fixedResolution(profile);
+  if (fixed) return fixed.width / fixed.height;
+  return aspectValue(profile.aspect) ?? "zone";
 }
 
 /** Nearest even integer, never below 2. */
@@ -75,19 +102,22 @@ export interface ViewportGeometry {
 export function resolveGeometry(
   canvas: Size,
   zone: NormRect,
-  aspect: AspectRatio,
+  shape: CropShape,
 ): ViewportGeometry | null {
   if (canvas.width < 2 || canvas.height < 2) return null;
   const red = zoneToPixels(zone, canvas);
   if (red.width < 2 || red.height < 2) return null;
-  const ratio = aspectValue(aspect);
   const maxW = floorEven(red.width);
   const maxH = floorEven(red.height);
+  let cropW = maxW;
   let cropH = maxH;
-  let cropW = roundEven(cropH * ratio);
-  if (cropW > maxW) {
-    cropW = maxW;
-    cropH = Math.min(maxH, roundEven(cropW / ratio));
+  if (shape !== "zone") {
+    const ratio = Number.isFinite(shape) && shape > 0 ? shape : 9 / 16;
+    cropW = roundEven(cropH * ratio);
+    if (cropW > maxW) {
+      cropW = maxW;
+      cropH = Math.min(maxH, roundEven(cropW / ratio));
+    }
   }
   return {
     canvas,
@@ -120,14 +150,45 @@ export function restingViewport(geometry: ViewportGeometry, home: NormPoint | nu
   return viewportCenteredAt(geometry, red.x + red.width / 2, red.y + red.height / 2);
 }
 
-/** Output frame size for an output width (`AspectRatio::output_size`). */
-export function outputSize(aspect: AspectRatio, width: number): Size {
-  const w = Math.max(2, floorEven(width));
-  return { width: w, height: roundEven(w / aspectValue(aspect)) };
+/** `geometry::output_size`: short edge `shortEdge`, shape `ratio`; even sides. */
+export function outputSize(ratio: number, shortEdge: number): Size {
+  const r = Number.isFinite(ratio) && ratio > 0 ? Math.min(10, Math.max(0.1, ratio)) : 1;
+  const short = Math.max(2, floorEven(shortEdge));
+  return r >= 1
+    ? { width: roundEven(short * r), height: short }
+    : { width: short, height: roundEven(short / r) };
 }
 
+/** `Profile::output_size_for`: the output frame size for a resolved geometry. */
+export function profileOutputSize(profile: Profile, geometry: ViewportGeometry | null): Size {
+  const fixed = fixedResolution(profile);
+  if (fixed) return fixed;
+  const crop = geometry?.crop;
+  const ratio =
+    aspectValue(profile.aspect) ?? (crop && crop.height > 0 ? crop.width / crop.height : 16 / 9);
+  return outputSize(ratio, profile.output.width);
+}
+
+/** Automatic sizes: the short edge of the output. */
 export const OUTPUT_WIDTHS = [
   { width: 720, label: "720p" },
   { width: 1080, label: "1080p" },
+  { width: 1440, label: "1440p" },
   { width: 2160, label: "4K" },
 ];
+
+/** Standard fixed output resolutions. */
+export const FIXED_RESOLUTIONS: { width: number; height: number; label: string; group: string }[] =
+  [
+    { width: 3840, height: 2160, label: "4K UHD", group: "Horizontal" },
+    { width: 2560, height: 1440, label: "1440p QHD", group: "Horizontal" },
+    { width: 1920, height: 1080, label: "1080p Full HD", group: "Horizontal" },
+    { width: 1280, height: 720, label: "720p HD", group: "Horizontal" },
+    { width: 1440, height: 1080, label: "1080p 4:3", group: "Horizontal" },
+    { width: 2560, height: 1080, label: "Ultra-wide 21:9", group: "Horizontal" },
+    { width: 2160, height: 3840, label: "4K vertical", group: "Vertical" },
+    { width: 1080, height: 1920, label: "1080p vertical", group: "Vertical" },
+    { width: 720, height: 1280, label: "720p vertical", group: "Vertical" },
+    { width: 1080, height: 1350, label: "Instagram portrait 4:5", group: "Vertical" },
+    { width: 1080, height: 1080, label: "Square", group: "Square" },
+  ];

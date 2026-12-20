@@ -141,7 +141,7 @@
             <span class="rec-dot" class:rec-on={studio.record}></span>
             <span class="min-w-0">
               <span class="block text-xs text-studio-100">Record to MP4</span>
-              <span class="hint block truncate">Saves the vertical output while live</span>
+              <span class="hint block truncate">Saves the output while live</span>
             </span>
           </span>
           <input
@@ -186,7 +186,7 @@
           disabled={!studio.exportInput}
           onclick={() => studio.exportVideo()}
         >
-          <Icon name="download" /> Export Vertical Video
+          <Icon name="download" /> Export Video
         </button>
         {#if exportUi?.stage === "failed"}
           <p class="text-xs text-zone-red">{exportUi.error}</p>

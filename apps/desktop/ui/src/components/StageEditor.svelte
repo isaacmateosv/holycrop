@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ASPECTS, MIN_ZONE_FRACTION, outputSize, sanitizeZone } from "../lib/geometry";
+  import { ASPECTS, MIN_ZONE_FRACTION, fixedResolution, sanitizeZone } from "../lib/geometry";
   import { studio, type EditorTool } from "../lib/studio.svelte";
   import type { CaptureStatus, NormRect, TrackedBox, ZonePreset } from "../lib/types";
   import Icon, { type IconName } from "./Icon.svelte";
@@ -18,7 +18,7 @@
       label: "Adjust Zone",
       short: "Zone",
       icon: "move",
-      hint: "Click a person to follow them; Shift-click to add them to the cast (keys 1–6 switch). Drag the red box to move or resize the zone.",
+      hint: "Click a person to follow them; Shift-click to add them to the cast (keys 1–6 switch). Drag the red box to move or resize the zone; Alt-drag draws a new one.",
     },
     {
       id: "color",
@@ -67,7 +67,10 @@
   const colorLock = $derived(studio.profile.subject.colorLock);
   const notice = $derived(studio.running ? (studio.live?.target?.notice ?? null) : null);
   const capture = $derived(studio.running ? (studio.live?.capture ?? null) : null);
-  const out = $derived(outputSize(studio.profile.aspect, studio.profile.output.width));
+  const out = $derived(studio.outputSize);
+  const fixed = $derived(fixedResolution(studio.profile));
+  /** Free form: the output is the Red Zone itself (the green frame matches it exactly). */
+  const freeForm = $derived(!fixed && studio.profile.aspect === "free");
   const castLabel = (slot: number) => studio.cast[slot - 1]?.label ?? "";
 
   // Draw the newest frame (live preview or still) into the canvas.
@@ -159,6 +162,9 @@
     const handle = (e.target as Element).getAttribute("data-handle") as Handle | null;
     if (studio.tool !== "zone") drag = { kind: "click", start: p };
     else if (handle) drag = { kind: "resize", handle, start: p, zone: { ...zone } };
+    // Alt-drag always draws a new zone, and so does any drag when the zone fills the picture
+    // (there is no outside left to start one from).
+    else if (e.altKey || (zone.w >= 0.999 && zone.h >= 0.999)) drag = { kind: "draw", start: p };
     else if (inside(zone, p))
       drag = { kind: "move", start: p, zone: { ...zone }, pick: personAt(p)?.id ?? null };
     else drag = { kind: "draw", start: p };
@@ -311,13 +317,25 @@
         <button
           type="button"
           title={aspect.hint}
-          aria-pressed={studio.profile.aspect === aspect.id}
-          onclick={() => studio.updateProfile((p) => (p.aspect = aspect.id))}
+          aria-pressed={!fixed && studio.profile.aspect === aspect.id}
+          onclick={() =>
+            studio.updateProfile((p) => {
+              p.aspect = aspect.id;
+              p.output.resolution = null;
+            })}
         >
           {aspect.label}
         </button>
       {/each}
     </div>
+    {#if fixed}
+      <span
+        class="chip"
+        title="Fixed output resolution (Pro → Encoding); pick an aspect to go back to automatic sizing"
+      >
+        Fixed {fixed.width}×{fixed.height}
+      </span>
+    {/if}
 
     <div class="ml-auto flex items-center gap-1">
       {#if colorLock}
@@ -423,6 +441,7 @@
         class="absolute top-3 left-3 h-[calc(100%-1.5rem)] w-[calc(100%-1.5rem)] touch-none outline-none select-none"
         viewBox="0 0 {W} {H}"
         preserveAspectRatio="xMidYMid meet"
+        overflow="visible"
         role="application"
         aria-label="Red Zone editor. Arrow keys move the zone, Alt with arrows resizes it, Shift moves faster."
         tabindex="0"
@@ -504,7 +523,7 @@
             width={viewport.w}
             height={viewport.h}
             fill="rgb(34 229 132 / 0.06)"
-            stroke="var(--color-frame-green)"
+            stroke={freeForm ? "none" : "var(--color-frame-green)"}
             stroke-width="2"
             vector-effect="non-scaling-stroke"
             pointer-events="none"
@@ -607,7 +626,11 @@
     class="flex h-8 shrink-0 items-center gap-3 border-t border-studio-700 bg-studio-850 px-3 font-mono text-[11px] text-studio-400"
   >
     <Icon name={activeTool?.icon ?? "move"} size={13} />
-    <span class="truncate font-sans">{activeTool?.hint}</span>
+    <span class="truncate font-sans">
+      {freeForm && studio.tool === "zone"
+        ? "Free form: the output is the Red Zone. Drag its edges and corners to shape it, drag inside to move it, Alt-drag to draw a new one."
+        : activeTool?.hint}
+    </span>
     {#if studio.mode === "pro"}
       <span class="ml-auto shrink-0 tabular-nums">
         zone {zone.x.toFixed(3)}, {zone.y.toFixed(3)} · {zone.w.toFixed(3)}×{zone.h.toFixed(3)}

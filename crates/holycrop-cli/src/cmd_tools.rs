@@ -237,7 +237,7 @@ pub fn profile(command: &ProfileCommand) -> Result<()> {
         }
         ProfileCommand::Validate { file } => {
             let profile = Profile::load(file)?;
-            let size = profile.output_size();
+            let size = profile.nominal_output_size();
             println!(
                 "{}: valid ({} → {}×{})",
                 file.display(),

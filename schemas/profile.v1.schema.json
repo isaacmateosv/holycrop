@@ -6,7 +6,8 @@
         {
           "enum": [
             "3:4",
-            "1:1"
+            "1:1",
+            "4:3"
           ],
           "type": "string"
         },
@@ -18,6 +19,21 @@
         {
           "const": "4:5",
           "description": "Instagram feed portrait.",
+          "type": "string"
+        },
+        {
+          "const": "16:9",
+          "description": "Widescreen TV, YouTube, most streaming.",
+          "type": "string"
+        },
+        {
+          "const": "21:9",
+          "description": "Cinematic ultra-wide.",
+          "type": "string"
+        },
+        {
+          "const": "free",
+          "description": "Free form: the crop is the Red Zone itself, whatever shape it is drawn.",
           "type": "string"
         }
       ]
@@ -514,13 +530,25 @@
             "null"
           ]
         },
+        "resolution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Size"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Fixed output size (a standard resolution such as 1920×1080). The crop takes its shape,\noverriding the aspect ratio; `None` sizes the output from the aspect and `width`."
+        },
         "scaleQuality": {
           "$ref": "#/$defs/ScaleQuality",
           "default": "balanced"
         },
         "width": {
           "default": 1080,
-          "description": "Output width in pixels; the height follows the aspect ratio (1080 → 1080×1920 at 9:16).",
+          "description": "Short edge of the output in pixels; the long edge follows the aspect ratio\n(1080 → 1080×1920 at 9:16, 1920×1080 at 16:9). Ignored when `resolution` is set.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -569,6 +597,26 @@
           "type": "number"
         }
       },
+      "type": "object"
+    },
+    "Size": {
+      "description": "Integer frame size in pixels.",
+      "properties": {
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
       "type": "object"
     },
     "SubjectSettings": {
@@ -769,6 +817,7 @@
         "bitrateKbps": 12000,
         "encoder": "auto",
         "fpsCap": null,
+        "resolution": null,
         "scaleQuality": "balanced",
         "width": 1080
       }
