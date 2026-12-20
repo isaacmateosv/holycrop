@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DEFAULT_PROFILE } from "../../lib/defaults";
   import { studio } from "../../lib/studio.svelte";
   import Slider from "../ui/Slider.svelte";
   import Toggle from "../ui/Toggle.svelte";
@@ -6,11 +7,35 @@
 
   const g = $derived(studio.profile.gimbal);
   const cut = $derived(studio.profile.sceneCut);
+
+  function resetDefaults() {
+    studio.updateProfile((p) => {
+      p.gimbal = { ...DEFAULT_PROFILE.gimbal };
+      p.sceneCut = { ...DEFAULT_PROFILE.sceneCut };
+    });
+  }
 </script>
 
+<Toggle
+  label="Auto"
+  hint="Tunes itself: calm while the subject stands still, quicker as they move faster"
+  checked={g.auto}
+  onchange={(v) => studio.updateProfile((p) => (p.gimbal.auto = v))}
+/>
+<div class="flex justify-end">
+  <button
+    type="button"
+    class="btn-ghost px-2 py-1 text-[11px]"
+    title="Put every gimbal and scene-cut setting back to its default"
+    onclick={resetDefaults}
+  >
+    Reset to defaults
+  </button>
+</div>
 <ResponseCurve />
 <Slider
   label="Dead zone"
+  disabled={g.auto}
   value={g.deadzone}
   min={0}
   max={0.45}
@@ -22,6 +47,7 @@
 />
 <Slider
   label="Follow strength (Kp)"
+  disabled={g.auto}
   value={g.kp}
   min={0.2}
   max={20}
@@ -48,6 +74,7 @@
 />
 <Slider
   label="Feed-forward"
+  disabled={g.auto}
   value={g.feedforward}
   min={0}
   max={1}
@@ -59,6 +86,7 @@
 />
 <Slider
   label="Max pan speed"
+  disabled={g.auto}
   value={g.maxSpeed}
   min={0.05}
   max={3}
@@ -69,6 +97,7 @@
 />
 <Slider
   label="Max acceleration"
+  disabled={g.auto}
   value={g.maxAccel}
   min={0.1}
   max={10}

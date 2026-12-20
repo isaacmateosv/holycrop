@@ -333,6 +333,11 @@
     "GimbalParams": {
       "description": "Tunable physics of the virtual gimbal (persisted in profiles).",
       "properties": {
+        "auto": {
+          "default": false,
+          "description": "Tunes dead zone, follow strength, feed-forward, speed and acceleration by itself:\ncalm while the subject stands still, quicker as they move faster. The manual values\nof those five are ignored while it is on.",
+          "type": "boolean"
+        },
         "deadzone": {
           "default": 0.06,
           "description": "Dead zone as a fraction of the viewport width (`0.0..=0.45`).",
@@ -740,6 +745,7 @@
     "gimbal": {
       "$ref": "#/$defs/GimbalParams",
       "default": {
+        "auto": false,
         "deadzone": 0.06,
         "fallbackSpeed": 0.35,
         "feedforward": 0.6,

@@ -791,6 +791,10 @@ pub fn reader_args(input: &MediaInput, size: Size, options: &ReaderOptions) -> V
             "-r".into(),
             format!("{fps:.6}").into(),
         ]);
+    } else if input.is_live() {
+        // Raw video defaults to a constant rate, which pads a slow device with copies of the
+        // last frame: the picture looks frozen while the frame counter says all is well.
+        push(&mut args, ["-fps_mode", "passthrough"]);
     }
     args.extend(["-pix_fmt".into(), options.format.ffmpeg_name().into()]);
     push(&mut args, ["-f", "rawvideo", "pipe:1"]);

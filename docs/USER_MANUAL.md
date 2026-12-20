@@ -195,6 +195,10 @@ Switch to **Pro Mode** in the top bar to see every setting.
   Windows), input size (320 is fastest; 640 finds small, distant people), analysis rate and
   confidence. Raise *confidence* if empty chairs or posters get tracked.
 * **Gimbal physics:**
+  * *Auto* — the gimbal tunes itself: calm while the subject stands still, quicker as they walk
+    or run, and quick when they are about to leave the frame. While it is on, the dead zone,
+    Kp, feed-forward, speed and acceleration sliders are greyed out.
+  * *Reset to defaults* — puts every gimbal and scene-cut setting back to how it shipped.
   * *Dead zone* — how far the subject may move before the frame follows (bigger = calmer).
   * *Smoothing / Kp* — how quickly the frame catches up (smaller = smoother, more lag).
   * *Feed-forward* — anticipates walking subjects so they don't drift off-centre.

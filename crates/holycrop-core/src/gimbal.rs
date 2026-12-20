@@ -49,7 +49,20 @@ pub struct GimbalParams {
     pub headroom: f64,
     /// Speed multiplier (`0.05..=1.0`) for fallback glides (return to centre, home anchor).
     pub fallback_speed: f64,
+    /// Tunes dead zone, follow strength, feed-forward, speed and acceleration by itself:
+    /// calm while the subject stands still, quicker as they move faster. The manual values
+    /// of those five are ignored while it is on.
+    pub auto: bool,
 }
+
+/// Auto mode's tuning for a still subject (`calm`) and a fast one (`brisk`).
+const AUTO_CALM: [f64; 5] = [0.12, 1.8, 0.3, 0.3, 0.8];
+const AUTO_BRISK: [f64; 5] = [0.03, 5.5, 0.85, 1.2, 4.0];
+/// Subject speed, in canvas widths per second, that counts as fully "fast".
+const AUTO_FAST_SPEED: f64 = 0.35;
+/// Auto mode reacts to motion within ~0.6 s and calms down over ~2.5 s.
+const AUTO_RISE_S: f64 = 0.6;
+const AUTO_FALL_S: f64 = 2.5;
 
 impl Default for GimbalParams {
     fn default() -> Self {
@@ -63,6 +76,7 @@ impl Default for GimbalParams {
             max_accel: 1.6,
             headroom: 0.08,
             fallback_speed: 0.35,
+            auto: false,
         }
     }
 }
@@ -105,6 +119,30 @@ impl GimbalParams {
             max_accel: fix(self.max_accel, d.max_accel, 0.01, 50.0),
             headroom: fix(self.headroom, d.headroom, -0.5, 0.5),
             fallback_speed: fix(self.fallback_speed, d.fallback_speed, 0.05, 1.0),
+            auto: self.auto,
+        }
+    }
+
+    /// The physics Auto mode uses at `activity` (`0.0` still … `1.0` fast).
+    #[must_use]
+    pub fn auto_tuned(self, activity: f64) -> Self {
+        let t = if activity.is_finite() {
+            activity.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let v: Vec<f64> = AUTO_CALM
+            .iter()
+            .zip(AUTO_BRISK)
+            .map(|(calm, brisk)| calm + (brisk - calm) * t)
+            .collect();
+        Self {
+            deadzone: v[0],
+            kp: v[1],
+            feedforward: v[2],
+            max_speed: v[3],
+            max_accel: v[4],
+            ..self
         }
     }
 }
@@ -247,6 +285,8 @@ pub struct VirtualGimbal {
     x: Axis,
     y: Axis,
     initialized: bool,
+    /// Auto mode's smoothed measure of subject motion (`0.0..=1.0`).
+    activity: f64,
 }
 
 impl VirtualGimbal {
@@ -256,6 +296,7 @@ impl VirtualGimbal {
             x: Axis::default(),
             y: Axis::default(),
             initialized: false,
+            activity: 0.0,
         }
     }
 
@@ -277,6 +318,20 @@ impl VirtualGimbal {
         self.initialized
     }
 
+    /// Auto mode's current motion estimate (`0.0` still … `1.0` fast).
+    pub fn activity(&self) -> f64 {
+        self.activity
+    }
+
+    /// The physics in effect right now (Auto mode's tuning when it is on).
+    pub fn effective_params(&self) -> GimbalParams {
+        if self.params.auto {
+            self.params.auto_tuned(self.activity)
+        } else {
+            self.params
+        }
+    }
+
     /// Current pan velocity in px/s.
     pub fn velocity(&self) -> (f64, f64) {
         (self.x.vel, self.y.vel)
@@ -289,7 +344,7 @@ impl VirtualGimbal {
         } else {
             centre_aim(geometry)
         };
-        let (lx, ly) = self.limits(geometry, false);
+        let (lx, ly) = self.limits(&self.effective_params(), geometry, false);
         self.x.snap(aim.x, &lx);
         self.y.snap(self.vertical_target(geometry, aim.y), &ly);
         self.initialized = true;
@@ -311,8 +366,11 @@ impl VirtualGimbal {
         } else {
             0.0
         };
-        let (lx, ly) = self.limits(geometry, aim.glide);
-        let params = self.params;
+        if self.params.auto {
+            self.track_activity(geometry, aim, dt);
+        }
+        let params = self.effective_params();
+        let (lx, ly) = self.limits(&params, geometry, aim.glide);
         self.x.step(aim.x, aim.vx, &params, &lx, dt);
         if geometry.is_width_limited() {
             let target_y = self.vertical_target(geometry, aim.y);
@@ -332,16 +390,40 @@ impl VirtualGimbal {
         aim_y - self.params.headroom * geometry.crop_h()
     }
 
-    fn limits(&self, geometry: &ViewportGeometry, glide: bool) -> (AxisLimits, AxisLimits) {
-        let scale = if glide {
-            self.params.fallback_speed
+    /// Updates the motion estimate from the subject's speed and how far it sits from the
+    /// frame centre (a subject about to leave the frame counts as fast).
+    fn track_activity(&mut self, geometry: &ViewportGeometry, aim: AimPoint, dt: f64) {
+        if dt <= 0.0 {
+            return;
+        }
+        let raw = if aim.glide {
+            0.0
         } else {
-            1.0
+            let canvas_w = f64::from(geometry.canvas.width).max(1.0);
+            let speed = aim.vx.hypot(aim.vy) / canvas_w / AUTO_FAST_SPEED;
+            let off_centre = (aim.x - self.x.pos).abs() / (geometry.crop_w() * 0.5).max(1.0);
+            speed.max((off_centre - 0.5) * 2.0).clamp(0.0, 1.0)
         };
+        let tau = if raw > self.activity {
+            AUTO_RISE_S
+        } else {
+            AUTO_FALL_S
+        };
+        self.activity += (raw - self.activity) * (1.0 - (-dt / tau).exp());
+        self.activity = self.activity.clamp(0.0, 1.0);
+    }
+
+    fn limits(
+        &self,
+        params: &GimbalParams,
+        geometry: &ViewportGeometry,
+        glide: bool,
+    ) -> (AxisLimits, AxisLimits) {
+        let scale = if glide { params.fallback_speed } else { 1.0 };
         let canvas_w = f64::from(geometry.canvas.width);
-        let vmax = self.params.max_speed * canvas_w * scale;
-        let amax = self.params.max_accel * canvas_w * scale.sqrt();
-        let deadzone = self.params.deadzone * geometry.crop_w();
+        let vmax = params.max_speed * canvas_w * scale;
+        let amax = params.max_accel * canvas_w * scale.sqrt();
+        let deadzone = params.deadzone * geometry.crop_w();
         let (x_min, x_max) = geometry.center_rail_x();
         let (y_min, y_max) = geometry.center_rail_y();
         (
@@ -583,6 +665,56 @@ mod tests {
             let back = GimbalParams::alpha_from_kp(kp, ALPHA_REFERENCE_FPS);
             assert!((alpha - back).abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn auto_mode_speeds_up_for_a_moving_subject_and_calms_down_after() {
+        let geom = geometry();
+        let mut g = VirtualGimbal::new(GimbalParams {
+            auto: true,
+            ..GimbalParams::default()
+        });
+        g.snap(&geom, AimPoint::at(960.0, 540.0));
+        let calm = g.effective_params();
+        assert!(
+            calm.kp < 2.0 && calm.deadzone > 0.1,
+            "starts calm: {calm:?}"
+        );
+        // A subject walking at half a canvas width per second.
+        let mut x: f64 = 960.0;
+        for _ in 0..120 {
+            x += 960.0 / 60.0;
+            let aim = AimPoint {
+                vx: 960.0,
+                ..AimPoint::at(x.min(1700.0), 540.0)
+            };
+            g.update(&geom, aim, 1.0 / 60.0);
+        }
+        let brisk = g.effective_params();
+        assert!(
+            brisk.kp > 4.5 && brisk.max_speed > 1.0,
+            "speeds up: {brisk:?}"
+        );
+        for _ in 0..600 {
+            g.update(&geom, AimPoint::at(1700.0, 540.0), 1.0 / 60.0);
+        }
+        assert!(g.activity() < 0.1, "calms down: {}", g.activity());
+    }
+
+    #[test]
+    fn manual_mode_ignores_auto_tuning() {
+        let mut g = VirtualGimbal::new(GimbalParams::default());
+        let geom = geometry();
+        g.snap(&geom, AimPoint::at(960.0, 540.0));
+        g.update(
+            &geom,
+            AimPoint {
+                vx: 5000.0,
+                ..AimPoint::at(1500.0, 540.0)
+            },
+            0.5,
+        );
+        assert_eq!(g.effective_params(), GimbalParams::default());
     }
 
     #[test]

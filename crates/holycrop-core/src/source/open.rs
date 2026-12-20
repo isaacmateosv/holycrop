@@ -1,6 +1,7 @@
 //! Turning a [`SourceSpec`] into a reconnecting [`SourceOpener`].
 
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use super::devices::{CaptureDevice, DeviceBackend};
 use super::{FrameSource, SourceError, SourceOpener, SourceSpec};
@@ -19,6 +20,53 @@ pub struct FfmpegSource {
     description: String,
     /// Restart state for looping file playback.
     looping: Option<Loop>,
+    /// Automatic camera mode: steps down when the device cannot keep up.
+    pace: Option<PaceCheck>,
+}
+
+/// Measures a camera's real frame rate right after it starts. A device that delivers far
+/// fewer frames than its mode promises (a phone on a USB 2 cable asked for uncompressed
+/// 1080p, for example) lowers the resolution cap and drops the session, so the next connection
+/// picks a smaller mode.
+struct PaceCheck {
+    cap: Arc<Mutex<Option<u32>>>,
+    height: u32,
+    nominal_fps: f64,
+    first: Option<Instant>,
+    frames: u32,
+}
+
+/// How long the real frame rate is measured after the first frame.
+const PACE_WINDOW: Duration = Duration::from_secs(4);
+
+impl PaceCheck {
+    /// `Err` when the device is too slow for its mode.
+    fn frame(&mut self) -> Result<bool, SourceError> {
+        let first = *self.first.get_or_insert_with(Instant::now);
+        self.frames += 1;
+        let elapsed = first.elapsed();
+        if elapsed < PACE_WINDOW {
+            return Ok(false);
+        }
+        let fps = f64::from(self.frames) / elapsed.as_secs_f64();
+        if fps >= (self.nominal_fps * 0.4).max(5.0) {
+            return Ok(true);
+        }
+        let mut cap = self.cap.lock().unwrap_or_else(PoisonError::into_inner);
+        if cap.is_none_or(|c| self.height < c) {
+            *cap = Some(self.height);
+        }
+        tracing::warn!(
+            height = self.height,
+            fps,
+            nominal = self.nominal_fps,
+            "camera cannot keep up with this mode; trying a smaller one"
+        );
+        Err(SourceError::Camera(format!(
+            "only {fps:.1} of {:.0} fps at {}p; trying a smaller capture size",
+            self.nominal_fps, self.height
+        )))
+    }
 }
 
 struct Loop {
@@ -33,6 +81,7 @@ impl FfmpegSource {
             reader,
             description,
             looping,
+            pace: None,
         }
     }
 }
@@ -56,7 +105,14 @@ impl FrameSource for FfmpegSource {
 
     fn next_frame(&mut self) -> Result<Option<Frame>, SourceError> {
         match self.reader.read_frame()? {
-            Some(frame) => Ok(Some(frame)),
+            Some(frame) => {
+                if let Some(pace) = self.pace.as_mut()
+                    && pace.frame()?
+                {
+                    self.pace = None;
+                }
+                Ok(Some(frame))
+            }
             None => match &self.looping {
                 Some(lp) => {
                     self.reader = FfmpegReader::spawn(
@@ -202,8 +258,13 @@ fn open_camera(
         low_latency: true,
         ..ReaderOptions::default()
     };
+    // "Auto" capture format: start with the best mode, step down if the device cannot keep up.
+    let cap = size.is_none().then(|| Arc::new(Mutex::new(None::<u32>)));
     Ok(Box::new(move || {
-        let input = fit_device_mode(&tools, &input);
+        let below = cap
+            .as_ref()
+            .and_then(|c| *c.lock().unwrap_or_else(PoisonError::into_inner));
+        let input = fit_device_mode(&tools, &input, below);
         // A negotiated mode already gives the size and rate, so the capture starts at once
         // instead of waiting for ffprobe to analyse a live camera (slow at 60 fps, and it
         // holds the device while it does).
@@ -214,24 +275,41 @@ fn open_camera(
         }) = &input
         {
             let reader = FfmpegReader::spawn(&tools, &input, *size, *fps, &options)?;
-            return Ok(
-                Box::new(FfmpegSource::new(reader, input.describe(), None)) as Box<dyn FrameSource>
-            );
+            let mut source = FfmpegSource::new(reader, input.describe(), None);
+            source.pace = cap.as_ref().map(|cap| PaceCheck {
+                cap: Arc::clone(cap),
+                height: size.height,
+                nominal_fps: *fps,
+                first: None,
+                frames: 0,
+            });
+            return Ok(Box::new(source) as Box<dyn FrameSource>);
         }
         reader_source(&tools, &input, options.clone(), false)
     }))
 }
 
 /// AVFoundation opens a device only in one of its own modes (a phone camera may offer nothing
-/// but 1080p60), so pick the supported mode closest to the request.
-fn fit_device_mode(tools: &FfmpegTools, input: &MediaInput) -> MediaInput {
+/// but 1080p60), so pick the supported mode closest to the request — below `below` lines when
+/// a taller mode turned out too slow.
+fn fit_device_mode(tools: &FfmpegTools, input: &MediaInput, below: Option<u32>) -> MediaInput {
     let MediaInput::Device(device) = input else {
         return input.clone();
     };
     if device.demuxer != "avfoundation" {
         return input.clone();
     }
-    let modes = tools.avfoundation_modes(&device.device);
+    let mut modes = tools.avfoundation_modes(&device.device);
+    if let Some(below) = below {
+        let smaller: Vec<_> = modes
+            .iter()
+            .copied()
+            .filter(|m| m.size.height < below)
+            .collect();
+        if !smaller.is_empty() {
+            modes = smaller;
+        }
+    }
     let wanted = device.framerate.unwrap_or(30.0);
     match DeviceMode::choose(&modes, device.size, wanted) {
         Some((size, fps)) => {
@@ -351,5 +429,37 @@ mod tests {
             Some(50)
         );
         assert_eq!(expected_frames(None, None, 30.0), None);
+    }
+}
+
+#[cfg(test)]
+mod pace_tests {
+    use super::*;
+
+    fn check(frames: u32, cap: &Arc<Mutex<Option<u32>>>) -> PaceCheck {
+        PaceCheck {
+            cap: Arc::clone(cap),
+            height: 1080,
+            nominal_fps: 30.0,
+            first: Instant::now().checked_sub(PACE_WINDOW + Duration::from_millis(100)),
+            frames,
+        }
+    }
+
+    #[test]
+    fn a_camera_that_cannot_keep_up_lowers_the_cap() {
+        let cap = Arc::new(Mutex::new(None));
+        assert!(check(8, &cap).frame().is_err(), "2 fps of 30 is too slow");
+        assert_eq!(*cap.lock().unwrap(), Some(1080));
+    }
+
+    #[test]
+    fn a_camera_that_keeps_up_is_left_alone() {
+        let cap = Arc::new(Mutex::new(None));
+        assert!(
+            check(110, &cap).frame().unwrap(),
+            "27 fps passes and ends the check"
+        );
+        assert_eq!(*cap.lock().unwrap(), None);
     }
 }

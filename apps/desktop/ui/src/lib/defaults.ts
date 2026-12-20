@@ -57,6 +57,7 @@ export const DEFAULT_PROFILE: Profile = {
     maxAccel: 1.6,
     headroom: 0.08,
     fallbackSpeed: 0.35,
+    auto: false,
   },
   sceneCut: { enabled: true, sensitivity: 0.5, cooldownMs: 500 },
   output: {

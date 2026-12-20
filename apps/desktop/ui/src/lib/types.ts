@@ -120,6 +120,8 @@ export interface GimbalParams {
   maxAccel: number;
   headroom: number;
   fallbackSpeed: number;
+  /** Tunes dead zone, follow strength, feed-forward, speed and acceleration by itself. */
+  auto: boolean;
 }
 
 export interface SceneCutParams {

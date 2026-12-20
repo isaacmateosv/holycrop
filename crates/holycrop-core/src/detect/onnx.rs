@@ -97,7 +97,7 @@ pub struct OnnxOptions {
     pub execution_provider: ExecutionProvider,
     /// Input size for models with a dynamic input shape.
     pub input_size: u32,
-    /// Intra-op threads; `0` lets ONNX Runtime decide.
+    /// Intra-op threads; `0` picks half the cores (1–4).
     pub intra_threads: usize,
     /// Where CoreML may cache compiled models (speeds up subsequent launches).
     pub model_cache_dir: Option<PathBuf>,
@@ -211,11 +211,23 @@ impl OnnxDetector {
             .map_err(|err| load_error(model, err))?
             .with_execution_providers(dispatches(options))
             .map_err(|err| load_error(model, err))?;
-        if options.intra_threads > 0 {
-            builder = builder
-                .with_intra_threads(options.intra_threads)
-                .map_err(|err| load_error(model, err))?;
-        }
+        // The detector shares the CPU with capture, the 60 FPS renderer and the previews: a few
+        // threads that sleep when idle (ONNX Runtime spins on every core by default) keep the
+        // render loop on time, and small detection models gain nothing from more.
+        let threads = if options.intra_threads > 0 {
+            options.intra_threads
+        } else {
+            std::thread::available_parallelism()
+                .map_or(2, |n| n.get() / 2)
+                .clamp(1, 4)
+        };
+        builder = builder
+            .with_intra_threads(threads)
+            .map_err(|err| load_error(model, err))?
+            .with_intra_op_spinning(false)
+            .map_err(|err| load_error(model, err))?
+            .with_inter_op_spinning(false)
+            .map_err(|err| load_error(model, err))?;
         let session = builder
             .commit_from_file(model)
             .map_err(|err| load_error(model, err))?;
