@@ -2003,7 +2003,7 @@ checksum = "1ad320b3b96fb2a455a0726d16efe0a5afdbd34b71dea5bc53b05ea057714d4e"
 
 [[package]]
 name = "holycrop-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2018,7 +2018,7 @@ dependencies = [
 
 [[package]]
 name = "holycrop-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "arc-swap",
  "directories",
@@ -2038,7 +2038,7 @@ dependencies = [
 
 [[package]]
 name = "holycrop-desktop"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "directories",
  "holycrop-core",
@@ -2060,7 +2060,7 @@ dependencies = [
 
 [[package]]
 name = "holycrop-outputs"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.23.1",
  "holycrop-core",
