@@ -83,6 +83,10 @@
     disabled={studio.running && studio.outputsActive}
     onchange={(v) => (studio.cameraMode = v)}
   />
+  {#if studio.running && studio.cameraMode === "auto" && studio.live?.capture?.state === "live"}
+    {@const c = studio.live.capture}
+    <p class="hint">Auto is using {c.width}×{c.height} · {Math.round(c.fps)} fps</p>
+  {/if}
 {/if}
 
 {#if studio.running && studio.tab === "camera"}

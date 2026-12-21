@@ -16,7 +16,7 @@ use thiserror::Error;
 pub use self::grabber::{
     CaptureStats, CaptureStatus, GrabberConfig, LatestFrameGrabber, ReconnectPolicy, SourceOpener,
 };
-pub use self::open::{FfmpegSource, expected_frames, open_source};
+pub use self::open::{FfmpegSource, expected_frames, open_source, open_source_for};
 use crate::frame::Frame;
 use crate::geometry::Size;
 use crate::media::{ClipRange, MediaError};

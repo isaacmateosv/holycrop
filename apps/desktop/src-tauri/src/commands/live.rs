@@ -12,7 +12,7 @@ use holycrop_core::live::{
 use holycrop_core::models::create_detector;
 use holycrop_core::presets::{Preset, ZonePreset};
 use holycrop_core::profile::Profile;
-use holycrop_core::source::{SourceSpec, open_source};
+use holycrop_core::source::{SourceSpec, open_source_for};
 use holycrop_core::subject::{ColorLock, DEFAULT_MIN_COLOR_RATIO, LockCommand};
 use holycrop_outputs::obs::{ObsClient, ObsConfig, SourceSetup};
 use holycrop_outputs::{SinkConfig, SinkContext, build_sink};
@@ -273,8 +273,13 @@ fn start_blocking<R: Runtime>(
     let state = app.state::<AppState>();
     let tools = state.tools()?;
     let ytdlp = state.ytdlp(Some(&tools));
-    let opener = open_source(source, &tools, ytdlp.as_ref())?;
     let profile = lock(&state.profile).clone();
+    let opener = open_source_for(
+        source,
+        &tools,
+        ytdlp.as_ref(),
+        Some(profile.capture_target()),
+    )?;
     let detector = create_detector(&profile.detector, &state.models()?)?;
     let BuiltSinks { sinks, recording } = build_sinks(&state, &outputs, record)?;
     let keep_awake = lock(&state.settings).keep_awake;

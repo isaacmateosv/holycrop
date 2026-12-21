@@ -84,6 +84,32 @@ impl DeviceMode {
     }
 }
 
+impl DeviceMode {
+    /// The smallest mode that fully covers `target` while keeping `fps` (the largest mode when
+    /// none covers it), with the frame rate to request. Modes that cannot reach `fps` are only
+    /// used when no mode can.
+    pub fn choose_covering(modes: &[Self], target: Size, fps: f64) -> Option<(Size, f64)> {
+        let fast: Vec<Self> = modes
+            .iter()
+            .copied()
+            .filter(|m| m.max_fps + 0.5 >= fps)
+            .collect();
+        let pool = if fast.is_empty() {
+            modes.to_vec()
+        } else {
+            fast
+        };
+        let area = |m: &Self| u64::from(m.size.width) * u64::from(m.size.height);
+        let covering = pool
+            .iter()
+            .filter(|m| m.size.width >= target.width && m.size.height >= target.height)
+            .min_by_key(|m| area(m));
+        covering
+            .or_else(|| pool.iter().max_by_key(|m| area(m)))
+            .map(|m| (m.size, fps.clamp(m.min_fps, m.max_fps)))
+    }
+}
+
 /// Parses the "Supported modes" list AVFoundation prints when a requested mode is refused
 /// (`[avfoundation @ 0x…]   1920x1080@[60.000000 60.000000]fps`).
 pub fn parse_avfoundation_modes(text: &str) -> Vec<DeviceMode> {
@@ -1214,6 +1240,29 @@ fn partial_path(output: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn covering_mode_is_the_smallest_big_enough_one_at_the_rate() {
+        let mode = |w, h, max| DeviceMode {
+            size: Size::new(w, h),
+            min_fps: 1.0,
+            max_fps: max,
+        };
+        let modes = [
+            mode(1280, 720, 60.0),
+            mode(1920, 1080, 60.0),
+            mode(3840, 2160, 30.0),
+            mode(4096, 2160, 15.0),
+        ];
+        let pick = |w, h, fps| DeviceMode::choose_covering(&modes, Size::new(w, h), fps).unwrap();
+        assert_eq!(pick(3414, 1920, 30.0).0, Size::new(3840, 2160));
+        assert_eq!(pick(1920, 1080, 30.0).0, Size::new(1920, 1080));
+        assert_eq!(pick(1000, 600, 30.0).0, Size::new(1280, 720));
+        // Nothing covers 8K: the largest mode that keeps 30 fps.
+        assert_eq!(pick(7680, 4320, 30.0).0, Size::new(3840, 2160));
+        // At 60 fps only the HD modes keep up.
+        assert_eq!(pick(3414, 1920, 60.0), (Size::new(1920, 1080), 60.0));
+    }
 
     fn tools() -> Option<FfmpegTools> {
         match FfmpegTools::locate(&[]) {

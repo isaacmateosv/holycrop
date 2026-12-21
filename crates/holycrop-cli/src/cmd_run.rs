@@ -13,7 +13,7 @@ use holycrop_core::media::ffmpeg::{FfmpegTools, MediaInput};
 use holycrop_core::media::ytdlp::format_expression;
 use holycrop_core::media::{ClipRange, MediaUrl, UrlKind};
 use holycrop_core::profile::Profile;
-use holycrop_core::source::{CaptureStatus, SourceSpec, open_source};
+use holycrop_core::source::{CaptureStatus, SourceSpec, open_source_for};
 
 use crate::context::{CliInput, Context, hms, load_profile};
 use crate::sinks::{SinkArgs, build_sinks};
@@ -259,7 +259,7 @@ fn run_live(
     args: &RunArgs,
 ) -> Result<()> {
     let ytdlp = ctx.ytdlp(Some(tools));
-    let opener = open_source(spec, tools, ytdlp.as_ref())?;
+    let opener = open_source_for(spec, tools, ytdlp.as_ref(), Some(profile.capture_target()))?;
     let mut sinks: Vec<Box<dyn FrameSink>> = build_sinks(&args.sinks, tools, &profile)?;
     if let Some(path) = &args.record {
         let encoder = tools.choose_encoder(profile.output.encoder);

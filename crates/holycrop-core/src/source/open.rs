@@ -163,6 +163,18 @@ pub fn open_source(
     tools: &FfmpegTools,
     ytdlp: Option<&YtDlp>,
 ) -> Result<SourceOpener, SourceError> {
+    open_source_for(spec, tools, ytdlp, None)
+}
+
+/// [`open_source`] for a known output: a camera on automatic capture format opens in the
+/// smallest mode that covers `capture_target` (see [`crate::profile::Profile::capture_target`])
+/// instead of the mode closest to 1080p.
+pub fn open_source_for(
+    spec: &SourceSpec,
+    tools: &FfmpegTools,
+    ytdlp: Option<&YtDlp>,
+    capture_target: Option<Size>,
+) -> Result<SourceOpener, SourceError> {
     let tools = tools.clone();
     match spec {
         SourceSpec::File { path, clip, looped } => {
@@ -231,7 +243,7 @@ pub fn open_source(
             width,
             height,
             fps,
-        } => open_camera(device, *width, *height, *fps, tools),
+        } => open_camera(device, *width, *height, *fps, capture_target, tools),
     }
 }
 
@@ -240,6 +252,7 @@ fn open_camera(
     width: Option<u32>,
     height: Option<u32>,
     fps: Option<u32>,
+    capture_target: Option<Size>,
     tools: FfmpegTools,
 ) -> Result<SourceOpener, SourceError> {
     if let Some(index) = device.strip_prefix("native:") {
@@ -264,7 +277,7 @@ fn open_camera(
         let below = cap
             .as_ref()
             .and_then(|c| *c.lock().unwrap_or_else(PoisonError::into_inner));
-        let input = fit_device_mode(&tools, &input, below);
+        let input = fit_device_mode(&tools, &input, below, capture_target);
         // A negotiated mode already gives the size and rate, so the capture starts at once
         // instead of waiting for ffprobe to analyse a live camera (slow at 60 fps, and it
         // holds the device while it does).
@@ -292,7 +305,14 @@ fn open_camera(
 /// AVFoundation opens a device only in one of its own modes (a phone camera may offer nothing
 /// but 1080p60), so pick the supported mode closest to the request — below `below` lines when
 /// a taller mode turned out too slow.
-fn fit_device_mode(tools: &FfmpegTools, input: &MediaInput, below: Option<u32>) -> MediaInput {
+///
+/// With no requested size and a `target`, it takes the smallest mode that covers the target.
+fn fit_device_mode(
+    tools: &FfmpegTools,
+    input: &MediaInput,
+    below: Option<u32>,
+    target: Option<Size>,
+) -> MediaInput {
     let MediaInput::Device(device) = input else {
         return input.clone();
     };
@@ -311,7 +331,11 @@ fn fit_device_mode(tools: &FfmpegTools, input: &MediaInput, below: Option<u32>) 
         }
     }
     let wanted = device.framerate.unwrap_or(30.0);
-    match DeviceMode::choose(&modes, device.size, wanted) {
+    let chosen = match (device.size, target) {
+        (None, Some(target)) => DeviceMode::choose_covering(&modes, target, wanted),
+        _ => DeviceMode::choose(&modes, device.size, wanted),
+    };
+    match chosen {
         Some((size, fps)) => {
             tracing::info!(device = %device.device, width = size.width, height = size.height, fps, "capture mode");
             MediaInput::Device(DeviceInput {

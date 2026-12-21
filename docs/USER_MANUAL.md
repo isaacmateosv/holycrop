@@ -86,6 +86,13 @@ The output size comes from **Pro → Encoding → Resolution**:
   more) always outputs exactly that size; the Green Frame takes its shape, and a "Fixed" badge
   appears next to the aspect buttons. Click any aspect button to go back to Auto sizing.
 
+**Camera detail.** With **Capture format → Auto (best match)**, Holy Crop opens your camera in
+the smallest mode that gives the output full detail — a 4K camera at 4K for a 1080×1920 vertical
+crop, at 1080p for a 1080p horizontal output — and steps down by itself if the camera or cable
+cannot keep up. While the preview runs, the line under the menu shows the mode Auto chose. When
+the picture has to be enlarged to fill the output, an amber **Upscaled N×** badge appears next to
+the output size: pick a higher camera mode, a taller Red Zone or a smaller output resolution.
+
 ---
 
 ## 3. Connecting your camera

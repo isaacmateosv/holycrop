@@ -92,7 +92,17 @@
 <div class="flex min-h-0 flex-1 flex-col items-center gap-2 p-3">
   <div class="flex w-full items-center justify-between">
     <span class="field-label">Output</span>
-    <span class="chip">{out.width}×{out.height}</span>
+    <span class="flex items-center gap-1.5">
+      {#if studio.upscale > 1.15}
+        <span
+          class="chip text-led-amber"
+          title="The crop from the source is smaller than the output, so the picture is enlarged. Use a higher camera mode (or source), a taller Red Zone, or a smaller output resolution."
+        >
+          Upscaled {studio.upscale.toFixed(1)}×
+        </span>
+      {/if}
+      <span class="chip">{out.width}×{out.height}</span>
+    </span>
   </div>
   <div
     class="flex min-h-0 w-full flex-1 items-center justify-center"

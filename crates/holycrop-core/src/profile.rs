@@ -17,7 +17,7 @@ use crate::detect::DetectorSettings;
 use crate::fsutil::write_atomic;
 use crate::geometry::{
     AspectRatio, CropShape, GeometryError, NormRect, Size, ViewportGeometry, floor_even,
-    output_size,
+    output_size, round_even,
 };
 use crate::gimbal::GimbalParams;
 use crate::render::ScaleQuality;
@@ -222,6 +222,24 @@ impl Profile {
         output_size(ratio, self.output.width)
     }
 
+    /// The camera size that gives this output full detail (no upscaling), assuming a 16:9
+    /// camera: the crop the Red Zone and shape take from it must be at least the output size.
+    /// Capped at 8K.
+    pub fn capture_target(&self) -> Size {
+        const REF: Size = Size::new(1920, 1080);
+        let Ok(geometry) = ViewportGeometry::resolve(REF, self.red_zone, self.crop_shape()) else {
+            return REF;
+        };
+        let out = self.output_size_for(&geometry);
+        let k = (f64::from(out.width) / geometry.crop_w().max(1.0))
+            .max(f64::from(out.height) / geometry.crop_h().max(1.0))
+            .clamp(0.1, 4.0);
+        Size::new(
+            round_even(f64::from(REF.width) * k),
+            round_even(f64::from(REF.height) * k),
+        )
+    }
+
     /// Output frame size when the source is not known yet (free form assumes a 16:9 zone).
     pub fn nominal_output_size(&self) -> Size {
         if let Some(size) = self.fixed_resolution() {
@@ -404,6 +422,22 @@ mod tests {
         assert_eq!(geometry.crop, Size::new(1920, 540));
         // Short edge 1080: a 32:9 zone gives 3840×1080.
         assert_eq!(profile.output_size_for(&geometry), Size::new(3840, 1080));
+    }
+
+    #[test]
+    fn capture_target_asks_for_enough_camera_detail() {
+        // 9:16 at 1080×1920 from a full-height zone needs a 1920-pixel-tall camera.
+        assert_eq!(Profile::default().capture_target(), Size::new(3414, 1920));
+        // 16:9 at 1920×1080 from the whole picture is native at 1080p.
+        let wide = Profile {
+            aspect: AspectRatio::Landscape16x9,
+            ..Profile::default()
+        };
+        assert_eq!(wide.capture_target(), Size::new(1920, 1080));
+        // A 4K horizontal output wants a 4K camera.
+        let mut uhd = wide.clone();
+        uhd.output.resolution = Some(Size::new(3840, 2160));
+        assert_eq!(uhd.capture_target(), Size::new(3840, 2160));
     }
 
     #[test]

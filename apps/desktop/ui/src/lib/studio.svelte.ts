@@ -207,6 +207,13 @@ class Studio {
   /** Output frame size for the current geometry (fixed resolution, aspect or free form). */
   outputSize: Size = $derived(profileOutputSize(this.profile, this.geometry));
 
+  /** How much the crop is enlarged to fill the output (`1` or less: full detail). */
+  upscale: number = $derived.by(() => {
+    const crop = this.geometry?.crop;
+    if (!crop || crop.width <= 0 || crop.height <= 0) return 1;
+    return Math.max(this.outputSize.width / crop.width, this.outputSize.height / crop.height);
+  });
+
   /** Green viewport in source pixels: the engine's while live, else the resting position. */
   viewport: RectF | null = $derived.by(() => {
     if (this.running && this.live?.viewport) return this.live.viewport;
