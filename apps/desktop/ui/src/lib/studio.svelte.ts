@@ -348,6 +348,7 @@ class Studio {
       api.onExportEvent((event) => this.onExport(event)),
       api.onBatchEvent((event) => this.onBatch(event)),
       api.onResolverProgress((bytes) => (this.resolverProgress = bytes)),
+      api.onModelError((message) => this.toast("error", "AI tracking did not start", message)),
       api.onUpdateProgress((received, total) => {
         this.updateProgress = total ? Math.min(100, (received / total) * 100) : null;
       }),

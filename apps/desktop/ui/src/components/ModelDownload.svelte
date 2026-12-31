@@ -36,7 +36,12 @@
     unlisten = await onModelProgress((id, bytes) => {
       if (id === downloading) received = bytes;
     });
-    await load();
+  });
+
+  // Also reloads when the installed models change elsewhere (e.g. an import).
+  $effect(() => {
+    void studio.status?.models;
+    void load();
   });
 
   onDestroy(() => unlisten?.());
@@ -54,7 +59,7 @@
       await studio.refreshStatus();
       await load();
       studio.updateProfile((p) => (p.detector.model = model.id));
-      studio.toast("success", "AI tracking is on", `${model.id} is installed and selected`);
+      studio.toast("success", "AI model installed", `${model.id} is selected for tracking`);
     } catch (err) {
       studio.toast("error", "Model not downloaded", describeError(err));
     } finally {

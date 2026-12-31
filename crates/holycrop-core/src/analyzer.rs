@@ -60,6 +60,11 @@ impl Analyzer {
         self.detector.name()
     }
 
+    /// Swaps the detector (e.g. a model installed mid-session), keeping tracks and the lock.
+    pub fn set_detector(&mut self, detector: Box<dyn Detector>) {
+        self.detector = detector;
+    }
+
     /// Applies live setting changes without losing tracks or the current lock.
     pub fn apply_settings(&mut self, settings: &AnalyzerSettings) {
         self.detector_settings = settings.detector.clone().sanitized();

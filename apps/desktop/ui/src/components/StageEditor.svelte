@@ -99,7 +99,7 @@
   type Drag =
     | { kind: "move"; start: Pt; zone: NormRect; pick: number | null }
     | { kind: "resize"; handle: Handle; start: Pt; zone: NormRect }
-    | { kind: "draw"; start: Pt }
+    | { kind: "draw"; start: Pt; pick: number | null }
     | { kind: "click"; start: Pt };
   type Pt = { x: number; y: number };
 
@@ -164,10 +164,9 @@
     else if (handle) drag = { kind: "resize", handle, start: p, zone: { ...zone } };
     // Alt-drag always draws a new zone, and so does any drag when the zone fills the picture
     // (there is no outside left to start one from).
-    else if (e.altKey || (zone.w >= 0.999 && zone.h >= 0.999)) drag = { kind: "draw", start: p };
-    else if (inside(zone, p))
-      drag = { kind: "move", start: p, zone: { ...zone }, pick: personAt(p)?.id ?? null };
-    else drag = { kind: "draw", start: p };
+    else if (e.altKey || !inside(zone, p) || (zone.w >= 0.999 && zone.h >= 0.999))
+      drag = { kind: "draw", start: p, pick: personAt(p)?.id ?? null };
+    else drag = { kind: "move", start: p, zone: { ...zone }, pick: personAt(p)?.id ?? null };
   }
 
   function onpointermove(e: PointerEvent): void {
@@ -210,9 +209,13 @@
     drag = null;
     if (svg?.hasPointerCapture(e.pointerId)) svg.releasePointerCapture(e.pointerId);
     if (!current || moved) return;
-    if (current.kind === "move" && studio.running) {
-      // A click (no drag) inside the zone: follow the person under it, or go back to
-      // automatic when the click lands on nobody.
+    if (
+      (current.kind === "move" || current.kind === "draw") &&
+      studio.running &&
+      inside(zone, current.start)
+    ) {
+      // A click (no drag) inside the zone, even one that fills the picture: follow the person
+      // under it, or go back to automatic when the click lands on nobody.
       if (current.pick !== null && e.shiftKey)
         void studio.lock({ type: "castAdd", id: current.pick });
       else if (current.pick !== null) void studio.lock({ type: "lockTrack", id: current.pick });
