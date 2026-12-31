@@ -26,7 +26,6 @@ camera = ["dep:nokhwa"]
 arc-swap.workspace = true
 directories.workspace = true
 fast_image_resize.workspace = true
-keepawake.workspace = true
 nokhwa = { workspace = true, optional = true }
 schemars.workspace = true
 serde.workspace = true
@@ -36,6 +35,18 @@ thiserror.workspace = true
 tracing.workspace = true
 ureq.workspace = true
 url.workspace = true
+
+# Phones keep the screen on through their own UI toolkit.
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+keepawake.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+ort = { workspace = true, optional = true, features = ["download-binaries", "tls-rustls", "coreml"] }
+
+# CPU inference: Android deprecated NNAPI in Android 15. The prebuilt library still contains it, so
+# the feature only selects the matching binary; no NNAPI session is ever created.
+[target.'cfg(target_os = "android")'.dependencies]
+ort = { workspace = true, optional = true, features = ["download-binaries", "tls-rustls", "nnapi"] }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 ort = { workspace = true, optional = true, features = ["download-binaries", "tls-rustls", "coreml"] }

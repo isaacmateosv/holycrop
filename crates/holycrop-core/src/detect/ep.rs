@@ -56,7 +56,12 @@ impl ExecutionProvider {
     pub const fn is_compiled(self) -> bool {
         match self {
             Self::Auto | Self::Cpu => cfg!(feature = "onnx"),
-            Self::CoreMl | Self::Metal => cfg!(all(feature = "onnx", target_os = "macos")),
+            Self::CoreMl | Self::Metal => {
+                cfg!(all(
+                    feature = "onnx",
+                    any(target_os = "macos", target_os = "ios")
+                ))
+            }
             Self::DirectMl => cfg!(all(feature = "onnx", target_os = "windows")),
             Self::Cuda => cfg!(feature = "cuda"),
             Self::OpenVino => cfg!(feature = "openvino"),

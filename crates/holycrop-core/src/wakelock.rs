@@ -1,9 +1,16 @@
 //! OS wake lock held during live output and batch runs, so a sleeping display or idle timer
 //! never stalls an overnight queue. Released automatically when dropped.
+//!
+//! On phones this is a no-op: the apps keep the screen on through UIKit / the Android window.
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+type Inner = std::convert::Infallible;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+type Inner = keepawake::KeepAwake;
 
 /// An acquired (or unavailable) wake lock.
 pub struct WakeLock {
-    inner: Option<keepawake::KeepAwake>,
+    inner: Option<Inner>,
 }
 
 impl std::fmt::Debug for WakeLock {
@@ -15,8 +22,14 @@ impl std::fmt::Debug for WakeLock {
 }
 
 impl WakeLock {
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    pub fn acquire(_reason: &str) -> Self {
+        Self { inner: None }
+    }
+
     /// Prevents idle and system sleep (the display may still turn off). Failure — e.g. no D-Bus
     /// session in a container — is logged and the work continues without a lock.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     pub fn acquire(reason: &str) -> Self {
         let result = keepawake::Builder::default()
             .display(false)

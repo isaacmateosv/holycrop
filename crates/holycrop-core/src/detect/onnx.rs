@@ -172,7 +172,7 @@ fn dispatch(
     // Only one of the cfg-gated arms exists on any given target.
     let _ = options;
     match provider {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         ExecutionProvider::CoreMl | ExecutionProvider::Metal => {
             use ort::ep::coreml::{ComputeUnits, ModelFormat};
             let units = if provider == ExecutionProvider::Metal {
