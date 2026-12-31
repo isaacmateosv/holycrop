@@ -54,7 +54,7 @@
       await studio.refreshStatus();
       await load();
       studio.updateProfile((p) => (p.detector.model = model.id));
-      studio.toast("success", "AI tracking is on", `${model.id} is installed and selected`);
+      studio.toast("success", "AI model installed", `${model.id} is selected for tracking`);
     } catch (err) {
       studio.toast("error", "Model not downloaded", describeError(err));
     } finally {

@@ -14,6 +14,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::detector::sync_detector;
 use crate::error::{CommandError, CommandResult};
 use crate::notify::notify;
 use crate::state::{AppSettings, AppState, lock};
@@ -270,8 +271,10 @@ pub async fn install_resolver<R: Runtime>(app: AppHandle<R>) -> CommandResult<St
 }
 
 #[tauri::command]
-pub fn import_model(state: State<'_, AppState>, path: PathBuf) -> CommandResult<PathBuf> {
-    Ok(state.models()?.import(&path)?)
+pub fn import_model<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> CommandResult<PathBuf> {
+    let installed = app.state::<AppState>().models()?.import(&path)?;
+    sync_detector(&app);
+    Ok(installed)
 }
 
 /// A model that can be downloaded in one click (built-in catalog plus any user manifest).
@@ -307,16 +310,19 @@ pub fn model_catalog(state: State<'_, AppState>) -> CommandResult<Vec<CatalogMod
 }
 
 /// Downloads a catalog model and verifies its SHA-256 before it becomes visible
-/// (`model://progress` events carry `[id, received bytes]`).
+/// (`model://progress` events carry `[id, received bytes]`). A running preview that was waiting
+/// for this model starts using it.
 #[tauri::command]
 pub async fn download_model<R: Runtime>(app: AppHandle<R>, id: String) -> CommandResult<PathBuf> {
     let store = app.state::<AppState>().models()?;
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || -> CommandResult<PathBuf> {
         let cancel = AtomicBool::new(false);
-        Ok(store.fetch(&id, &cancel, |bytes| {
+        let path = store.fetch(&id, &cancel, |bytes| {
             let _ = handle.emit("model://progress", (&id, bytes));
-        })?)
+        })?;
+        sync_detector(&handle);
+        Ok(path)
     })
     .await
     .map_err(|e| CommandError::new(e.to_string()))?

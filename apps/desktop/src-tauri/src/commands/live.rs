@@ -19,6 +19,7 @@ use holycrop_outputs::{SinkConfig, SinkContext, build_sink};
 use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, Manager, Runtime, State};
 
+use crate::detector::{DetectorSync, sync_detector};
 use crate::error::{CommandError, CommandResult};
 use crate::notify::notify;
 use crate::preview::PreviewStreamer;
@@ -43,9 +44,10 @@ pub fn get_profile(state: State<'_, AppState>) -> Profile {
     lock(&state.profile).clone()
 }
 
-/// Validates and stores the working profile, pushes it into a running session and autosaves it
-/// as `profiles/current.holycrop.json`.
-pub fn apply_profile(state: &AppState, profile: Profile) -> CommandResult<Profile> {
+/// Validates and stores the working profile, pushes it into a running session (loading another
+/// detector if it asks for one) and autosaves it as `profiles/current.holycrop.json`.
+pub fn apply_profile<R: Runtime>(app: &AppHandle<R>, profile: Profile) -> CommandResult<Profile> {
+    let state = app.state::<AppState>();
     let profile = profile.sanitized();
     profile.validate()?;
     *lock(&state.profile) = profile.clone();
@@ -54,6 +56,7 @@ pub fn apply_profile(state: &AppState, profile: Profile) -> CommandResult<Profil
             .pipeline
             .send(LiveCommand::UpdateProfile(Box::new(profile.clone())));
     }
+    sync_detector(app);
     let autosave = state.paths.profiles().join("current.holycrop.json");
     profile.save(&autosave)?;
     let changed = {
@@ -70,8 +73,8 @@ pub fn apply_profile(state: &AppState, profile: Profile) -> CommandResult<Profil
 
 /// Replaces the working profile; a running live session picks it up immediately.
 #[tauri::command]
-pub fn set_profile(state: State<'_, AppState>, profile: Profile) -> CommandResult<Profile> {
-    apply_profile(&state, profile)
+pub fn set_profile<R: Runtime>(app: AppHandle<R>, profile: Profile) -> CommandResult<Profile> {
+    apply_profile(&app, profile)
 }
 
 #[derive(serde::Serialize)]
@@ -96,23 +99,31 @@ pub fn list_presets() -> Vec<PresetInfo> {
 
 /// Applies a tracking preset to the working profile (Red Zone and outputs untouched).
 #[tauri::command]
-pub fn apply_preset(state: State<'_, AppState>, preset: Preset) -> CommandResult<Profile> {
+pub fn apply_preset<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    preset: Preset,
+) -> CommandResult<Profile> {
     let mut profile = lock(&state.profile).clone();
     preset.apply(&mut profile);
-    apply_profile(&state, profile)
+    apply_profile(&app, profile)
 }
 
 #[tauri::command]
-pub fn apply_zone_preset(state: State<'_, AppState>, preset: ZonePreset) -> CommandResult<Profile> {
+pub fn apply_zone_preset<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    preset: ZonePreset,
+) -> CommandResult<Profile> {
     let mut profile = lock(&state.profile).clone();
     profile.red_zone = preset.zone();
-    apply_profile(&state, profile)
+    apply_profile(&app, profile)
 }
 
 #[tauri::command]
-pub fn load_profile_file(state: State<'_, AppState>, path: PathBuf) -> CommandResult<Profile> {
+pub fn load_profile_file<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> CommandResult<Profile> {
     let profile = Profile::load(&path)?;
-    apply_profile(&state, profile)
+    apply_profile(&app, profile)
 }
 
 #[tauri::command]
@@ -127,7 +138,11 @@ pub fn save_profile_file(state: State<'_, AppState>, path: PathBuf) -> CommandRe
 /// the home anchor and the outfit colour. Those also work on a still frame (files and online
 /// videos before export); clicking a person or a track id needs a running session.
 #[tauri::command]
-pub fn lock_command(state: State<'_, AppState>, command: LockCommand) -> CommandResult<Profile> {
+pub fn lock_command<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    command: LockCommand,
+) -> CommandResult<Profile> {
     let pipeline = lock(&state.live)
         .as_ref()
         .map(|session| Arc::clone(&session.pipeline));
@@ -183,7 +198,7 @@ pub fn lock_command(state: State<'_, AppState>, command: LockCommand) -> Command
         }
     };
     let profile = if persist {
-        apply_profile(&state, profile)?
+        apply_profile(&app, profile)?
     } else {
         profile
     };
@@ -280,7 +295,9 @@ fn start_blocking<R: Runtime>(
         ytdlp.as_ref(),
         Some(profile.capture_target()),
     )?;
-    let detector = create_detector(&profile.detector, &state.models()?)?;
+    let models = state.models()?;
+    let sync = Arc::new(DetectorSync::new(&profile.detector, &models));
+    let detector = create_detector(&profile.detector, &models)?;
     let BuiltSinks { sinks, recording } = build_sinks(&state, &outputs, record)?;
     let keep_awake = lock(&state.settings).keep_awake;
     let pipeline = Arc::new(LivePipeline::start(
@@ -302,10 +319,13 @@ fn start_blocking<R: Runtime>(
     let names = output_names(&outputs, recording.as_ref());
     *lock(&state.live) = Some(LiveSession {
         pipeline,
+        detector: sync,
         source: source.clone(),
         outputs,
         recording,
     });
+    // The model may have changed or been installed while the session was starting.
+    sync_detector(app);
     if !names.is_empty() {
         notify(
             app,

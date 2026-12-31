@@ -66,8 +66,9 @@
         class="flex w-[300px] shrink-0 flex-col overflow-y-auto border-r border-studio-700 bg-studio-900 *:shrink-0"
       >
         <SourcePanel />
-        <PresetPicker />
+        <!-- Above the presets: below them it is off screen on a first run. -->
         <ModelDownload compact />
+        <PresetPicker />
       </aside>
     {/if}
 

@@ -276,6 +276,7 @@ pub struct LivePipeline {
     viewport: Arc<LatestSlot<RectF>>,
     profile: Arc<LatestSlot<Profile>>,
     commands: Sender<LockCommand>,
+    detectors: Sender<Box<dyn Detector>>,
     sink_swaps: Sender<SinkSwap>,
     stop: Arc<AtomicBool>,
     telemetry: Arc<Telemetry>,
@@ -311,6 +312,7 @@ impl LivePipeline {
         let stop = Arc::new(AtomicBool::new(false));
         let telemetry = Arc::new(Telemetry::default());
         let (commands, command_rx) = mpsc::channel();
+        let (detectors, detector_rx) = mpsc::channel();
         let (sink_swaps, swap_rx) = mpsc::channel();
 
         let analysis = {
@@ -324,7 +326,7 @@ impl LivePipeline {
             let analyzer = Analyzer::new(detector, profile.analyzer_settings());
             thread::Builder::new()
                 .name(String::from("holycrop-tracker"))
-                .spawn(move || analysis_loop(analyzer, &ctx, &command_rx))
+                .spawn(move || analysis_loop(analyzer, &ctx, &command_rx, &detector_rx))
         };
         let render = {
             let ctx = RenderShared {
@@ -358,6 +360,7 @@ impl LivePipeline {
             viewport,
             profile: profile_slot,
             commands,
+            detectors,
             sink_swaps,
             stop,
             telemetry,
@@ -375,6 +378,12 @@ impl LivePipeline {
                 self.profile.publish(profile.sanitized());
             }
         }
+    }
+
+    /// Replaces the detector without restarting the source. Load it on the calling thread: the
+    /// tracker keeps using the previous one until this hands over the new one.
+    pub fn replace_detector(&self, detector: Box<dyn Detector>) {
+        let _ = self.detectors.send(detector);
     }
 
     /// Replaces the output sinks without restarting capture or tracking (e.g. going from
@@ -492,7 +501,12 @@ type AnalysisCtx = (
     Arc<Telemetry>,
 );
 
-fn analysis_loop(mut analyzer: Analyzer, ctx: &AnalysisCtx, commands: &Receiver<LockCommand>) {
+fn analysis_loop(
+    mut analyzer: Analyzer,
+    ctx: &AnalysisCtx,
+    commands: &Receiver<LockCommand>,
+    detectors: &Receiver<Box<dyn Detector>>,
+) {
     let (frames, targets, profiles, stop, telemetry) = ctx;
     let mut geometry = GeometryCache::default();
     let mut last_seq = 0;
@@ -500,6 +514,10 @@ fn analysis_loop(mut analyzer: Analyzer, ctx: &AnalysisCtx, commands: &Receiver<
     let mut last_run = Instant::now() - Duration::from_secs(1);
     let mut rate = (Instant::now(), 0u32);
     while !stop.load(Ordering::Relaxed) {
+        if let Some(detector) = detectors.try_iter().last() {
+            tracing::info!(detector = detector.name(), "detector replaced");
+            analyzer.set_detector(detector);
+        }
         while let Ok(command) = commands.try_recv() {
             analyzer.command(command);
         }
@@ -840,6 +858,36 @@ mod tests {
         let started = Instant::now();
         pipeline.stop();
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_detector_loaded_mid_session_starts_tracking() {
+        let opener: SourceOpener = Box::new(|| Ok(Box::new(Moving(0)) as Box<dyn FrameSource>));
+        let config = LiveConfig {
+            keep_awake: false,
+            ..LiveConfig::default()
+        };
+        let pipeline = LivePipeline::start(
+            opener,
+            Box::new(crate::detect::FixedFramingDetector),
+            Profile::default(),
+            Vec::new(),
+            config,
+        );
+        let wait_for = |done: &dyn Fn(&TargetState) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < deadline {
+                if pipeline.latest_target().is_some_and(|t| done(&t)) {
+                    return true;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            false
+        };
+        assert!(wait_for(&|t| t.seq > 3 && t.boxes.is_empty()));
+        pipeline.replace_detector(Box::new(Person));
+        assert!(wait_for(&|t| t.status == LockStatus::Locked));
+        pipeline.stop();
     }
 
     #[test]

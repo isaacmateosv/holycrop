@@ -21,6 +21,7 @@ use holycrop_core::source::SourceSpec;
 use holycrop_outputs::SinkConfig;
 use serde::{Deserialize, Serialize};
 
+use crate::detector::DetectorSync;
 use crate::error::CommandError;
 
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -105,6 +106,7 @@ impl Default for AppSettings {
 /// A running live session.
 pub struct LiveSession {
     pub pipeline: Arc<LivePipeline>,
+    pub detector: Arc<DetectorSync>,
     pub source: SourceSpec,
     pub outputs: Vec<SinkConfig>,
     pub recording: Option<PathBuf>,

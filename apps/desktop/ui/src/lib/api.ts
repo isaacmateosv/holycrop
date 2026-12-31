@@ -179,6 +179,9 @@ export const onResolverProgress = (cb: (bytes: number) => void): Promise<Unliste
   listen<number>("resolver://progress", (e) => cb(e.payload));
 export const onModelProgress = (cb: (id: string, bytes: number) => void): Promise<UnlistenFn> =>
   listen<[string, number]>("model://progress", (e) => cb(e.payload[0], e.payload[1]));
+/** A model could not be loaded into the running preview. */
+export const onModelError = (cb: (message: string) => void): Promise<UnlistenFn> =>
+  listen<string>("model://error", (e) => cb(e.payload));
 export const onUpdateProgress = (
   cb: (received: number, total: number | null) => void,
 ): Promise<UnlistenFn> =>

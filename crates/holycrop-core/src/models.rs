@@ -241,6 +241,14 @@ impl ModelStore {
         Err(ModelError::NotInstalled(model.to_owned()))
     }
 
+    /// Whether a profile's model reference points at a file (without verifying its contents).
+    pub fn is_installed(&self, model: &str) -> bool {
+        match self.manifest.as_ref().and_then(|m| m.find(model)) {
+            Some(entry) => self.dir.join(&entry.file).is_file(),
+            None => self.resolve(model).is_ok(),
+        }
+    }
+
     /// Downloads a manifest model, verifying its SHA-256 before it becomes visible.
     pub fn fetch(
         &self,
@@ -393,7 +401,9 @@ mod tests {
             s.resolve("tiny"),
             Err(ModelError::NotInstalled(_))
         ));
+        assert!(!s.is_installed("tiny"));
         fs::write(s.dir().join("tiny.onnx"), b"abc").unwrap();
+        assert!(s.is_installed("tiny"));
         assert_eq!(s.resolve("tiny").unwrap(), s.dir().join("tiny.onnx"));
         fs::write(s.dir().join("tiny.onnx"), b"tampered").unwrap();
         assert!(matches!(s.resolve("tiny"), Err(ModelError::Corrupt { .. })));

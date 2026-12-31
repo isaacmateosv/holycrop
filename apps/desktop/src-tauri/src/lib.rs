@@ -4,6 +4,7 @@
 //! delegates every frame-level decision to `holycrop-core` and `holycrop-outputs`.
 
 mod commands;
+mod detector;
 mod error;
 mod notify;
 mod preview;
