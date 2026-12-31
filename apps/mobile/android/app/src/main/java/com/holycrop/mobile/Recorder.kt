@@ -205,6 +205,9 @@ class Recorder(context: Context, val file: File, aspect: Aspect) {
     }
 }
 
+/** More than the microphone buffer holds (half a second), so a late read alone never triggers it. */
+private const val MAX_SOUND_LAG_US = 700_000L
+
 private class Microphone(private val record: AudioRecord, writer: Mp4Writer, startNs: Long) {
     @Volatile
     private var running = true
@@ -236,11 +239,16 @@ private class Microphone(private val record: AudioRecord, writer: Mp4Writer, sta
                 val buffer = codec.getInputBuffer(index) ?: continue
                 // The end is sent even when the microphone fails, so the file can complete.
                 val bytes = if (running) record.read(buffer, minOf(buffer.capacity(), 4096)) else -1
-                if (firstUs < 0) {
-                    val lengthNs = maxOf(bytes, 0) / 2 * 1_000_000_000L / Recorder.RATE
-                    firstUs = ((System.nanoTime() - lengthNs - startNs) / 1000).coerceAtLeast(0)
+                val lengthNs = maxOf(bytes, 0) / 2 * 1_000_000_000L / Recorder.RATE
+                val clockUs = ((System.nanoTime() - lengthNs - startNs) / 1000).coerceAtLeast(0)
+                var time = firstUs + samples * 1_000_000 / Recorder.RATE
+                // Counting samples keeps the sound smooth. Start again from the clock when a busy
+                // phone has lost some, or the sound would run ahead of the picture.
+                if (firstUs < 0 || clockUs - time > MAX_SOUND_LAG_US) {
+                    firstUs = clockUs
+                    samples = 0
+                    time = clockUs
                 }
-                val time = firstUs + samples * 1_000_000 / Recorder.RATE
                 if (bytes < 0) {
                     codec.queueInputBuffer(index, 0, 0, time, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                     break

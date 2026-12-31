@@ -182,16 +182,16 @@ class Studio(app: Application) : AndroidViewModel(app) {
                 ResolutionStrategy(Size(3840, 2160), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
             )
             .build()
+        val sensorDegrees = provider.getCameraInfo(selector).getSensorRotationDegrees(Surface.ROTATION_0)
         val preview = Preview.Builder().setResolutionSelector(resolution).build()
-        preview.setSurfaceProvider(ContextCompat.getMainExecutor(getApplication()), ::provide)
+        preview.setSurfaceProvider(ContextCompat.getMainExecutor(getApplication())) { provide(it, sensorDegrees) }
         provider.bindToLifecycle(owner, selector, preview)
     }
 
-    private fun provide(request: SurfaceRequest) {
+    private fun provide(request: SurfaceRequest, sensorDegrees: Int) {
         val direct = ContextCompat.getMainExecutor(getApplication())
-        val sensor = request.camera.cameraInfo.getSensorRotationDegrees(Surface.ROTATION_0)
         request.setTransformationInfoListener(direct) { info ->
-            cameraFacts = CameraFacts(request.resolution, sensor, info.hasCameraTransform(), info.rotationDegrees)
+            cameraFacts = CameraFacts(request.resolution, sensorDegrees, info.hasCameraTransform(), info.rotationDegrees)
             orientCamera()
         }
         val surface = pipeline.open(request.resolution.width, request.resolution.height)

@@ -307,7 +307,7 @@ impl Session {
         let mut applied = Vec::new();
         if clip {
             let due = |tap: &&Tap| tap.at <= pts && analysis.last.is_none_or(|last| tap.at > last);
-            let tap = lock(&self.timeline).iter().filter(due).next_back().copied();
+            let tap = lock(&self.timeline).iter().rfind(due).copied();
             if let Some(Tap { id, point, .. }) = tap {
                 analysis.analyzer.command(LockCommand::LockAt { point });
                 applied.push(id);
