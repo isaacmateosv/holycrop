@@ -8,8 +8,10 @@ Docker worker run exactly the same engine.
 crates/holycrop-core      engine: sources, URL resolver, inference, tracking, gimbal, export, batch
 crates/holycrop-outputs   sinks: Syphon, Spout2, v4l2loopback, shared memory, SRT/UDP/RTMP + OBS WebSocket v5
 crates/holycrop-cli       headless binary (info, run, batch, probe, devices, resolver, profile, models)
+crates/holycrop-mobile    the engine for the phone apps: C (iOS) and JNI (Android) interfaces
 apps/desktop/src-tauri      Tauri shell: IPC commands, preview streaming, tray, notifications, updater
 apps/desktop/ui             Svelte 5 + Tailwind UI (Simple / Pro modes)
+apps/mobile                 native iPhone and Android apps, see MOBILE.md
 obs-plugin/                 optional OBS source reading the shared-memory ring
 apps/virtual-camera/macos   CoreMediaIO camera extension reading the same ring (needs signing)
 docker/                     model forge (ONNX export) and headless worker images
@@ -230,6 +232,8 @@ Writes go through `fsutil::write_atomic` (temp file + rename).
 | macOS x86_64 | `load-dynamic`, `coreml` (ONNX Runtime ≥ 1.17 dylib via `ORT_DYLIB_PATH` or next to the binary) |
 | Windows | `download-binaries`, `tls-rustls`, `directml` |
 | Linux | `download-binaries`, `tls-rustls` |
+| iOS | `download-binaries`, `tls-rustls`, `coreml` |
+| Android | `download-binaries`, `tls-rustls`, `nnapi` (only picks the prebuilt archive; inference runs on the CPU) |
 
 ## Testing
 

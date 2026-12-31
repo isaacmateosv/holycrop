@@ -28,7 +28,7 @@ case "$target" in
   *-linux-android)
     : "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to the Android NDK folder}"
     tools="$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)"
-    clang="$tools/${target}${ANDROID_API:-28}-clang"
+    clang="$tools/${target}${ANDROID_API:-29}-clang"
     env_name="$(echo "$target" | tr 'a-z-' 'A-Z_')"
     export "CARGO_TARGET_${env_name}_LINKER=$clang"
     export "CC_${target//-/_}=$clang"

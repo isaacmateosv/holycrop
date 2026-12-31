@@ -349,9 +349,12 @@ impl Session {
             .min(MAX_STEP_S);
         camera.last = Some(pts);
         let target = self.target.latest().filter(|t| t.canvas == space);
-        let small = camera
-            .driver
-            .step(&geometry_small, target.as_deref().map(|t| &t.state), pts, dt);
+        let small = camera.driver.step(
+            &geometry_small,
+            target.as_deref().map(|t| &t.state),
+            pts,
+            dt,
+        );
 
         // Size the crop on the real picture, so rounding does not distort the output.
         let full = geometry(canvas, framing)?;
@@ -401,7 +404,13 @@ impl Session {
 
     /// Follow the person under a normalized point of the whole picture.
     pub fn tap(&self, x: f64, y: f64) {
-        let clamp = |v: f64| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.5 };
+        let clamp = |v: f64| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.5
+            }
+        };
         let point = NormPoint {
             x: clamp(x),
             y: clamp(y),

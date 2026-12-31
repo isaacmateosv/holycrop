@@ -300,7 +300,7 @@ private struct Controls: View {
             if let progress { exporting(progress) }
         }
         .padding(12)
-        .frame(width: wide ? 210 : nil)
+        .frame(width: wide ? 230 : nil)
         .frame(maxWidth: wide ? nil : .infinity, maxHeight: wide ? .infinity : nil)
         .background(Color.panel.ignoresSafeArea())
     }
@@ -320,6 +320,8 @@ private struct Controls: View {
                 studio.followAutomatically()
             } label: {
                 Label("Follow automatically", systemImage: "person.fill.viewfinder")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
@@ -359,8 +361,14 @@ private struct Controls: View {
             ProgressView().frame(width: 72, height: 72)
         } else if studio.source == .clip {
             Button(action: studio.exportClip) {
-                Label("Save", systemImage: "square.and.arrow.down")
-                    .font(.headline).padding(.horizontal, 6).frame(height: 48)
+                Group {
+                    if wide {
+                        Image(systemName: "square.and.arrow.down")
+                    } else {
+                        Label("Save", systemImage: "square.and.arrow.down").lineLimit(1)
+                    }
+                }
+                .font(.headline).padding(.horizontal, 6).frame(height: 48)
             }
             .buttonStyle(.borderedProminent)
             .foregroundStyle(.black)

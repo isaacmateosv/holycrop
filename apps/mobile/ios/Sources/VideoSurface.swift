@@ -1,15 +1,36 @@
 import AVFoundation
 import SwiftUI
 
-/// A layer that shows pictures as they arrive.
+/// Shows pictures as they arrive, on whichever view currently displays this surface. The layout
+/// swaps views when the phone turns; the newest one takes over and starts with the last picture.
 final class VideoSurface: @unchecked Sendable {
-    let layer = AVSampleBufferDisplayLayer()
+    private let lock = NSLock()
+    private var layer: AVSampleBufferDisplayLayer?
+    private var last: CVPixelBuffer?
 
-    init() {
-        layer.videoGravity = .resizeAspect
+    func attach(_ new: AVSampleBufferDisplayLayer) {
+        lock.lock()
+        defer { lock.unlock() }
+        layer = new
+        if let last { enqueue(last) }
     }
 
     func show(_ picture: CVPixelBuffer) {
+        lock.lock()
+        defer { lock.unlock() }
+        last = picture
+        enqueue(picture)
+    }
+
+    func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        last = nil
+        layer?.sampleBufferRenderer.flush(removingDisplayedImage: true)
+    }
+
+    private func enqueue(_ picture: CVPixelBuffer) {
+        guard let renderer = layer?.sampleBufferRenderer else { return }
         var format: CMVideoFormatDescription?
         CMVideoFormatDescriptionCreateForImageBuffer(
             allocator: nil, imageBuffer: picture, formatDescriptionOut: &format)
@@ -26,7 +47,6 @@ final class VideoSurface: @unchecked Sendable {
         {
             attachments.first?[kCMSampleAttachmentKey_DisplayImmediately] = true
         }
-        let renderer = layer.sampleBufferRenderer
         // The system stops the layer in the background; start again with this picture.
         if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
             renderer.flush()
@@ -35,44 +55,24 @@ final class VideoSurface: @unchecked Sendable {
             renderer.enqueue(sample)
         }
     }
-
-    func clear() {
-        layer.sampleBufferRenderer.flush(removingDisplayedImage: true)
-    }
 }
 
 struct VideoSurfaceView: UIViewRepresentable {
     let surface: VideoSurface
 
     final class Host: UIView {
-        var video: CALayer? {
-            didSet {
-                oldValue?.removeFromSuperlayer()
-                if let video { layer.addSublayer(video) }
-            }
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            video?.frame = bounds
-            CATransaction.commit()
-        }
+        override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
     }
 
     func makeUIView(context: Context) -> Host {
         let host = Host()
         host.isUserInteractionEnabled = false
-        host.video = surface.layer
+        if let layer = host.layer as? AVSampleBufferDisplayLayer {
+            layer.videoGravity = .resizeAspect
+            surface.attach(layer)
+        }
         return host
     }
 
-    func updateUIView(_ host: Host, context: Context) {
-        // The layer moves with the layout when the phone turns.
-        if surface.layer.superlayer !== host.layer {
-            host.video = surface.layer
-            host.setNeedsLayout()
-        }
-    }
+    func updateUIView(_ host: Host, context: Context) {}
 }

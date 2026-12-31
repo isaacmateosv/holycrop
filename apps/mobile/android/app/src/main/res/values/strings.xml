@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Holy Crop</string>
+    <string name="nobody_there">Nobody found there. Tap a person inside a box.</string>
+    <string name="model_first">Get the AI model first, then tap a person.</string>
+    <string name="no_camera">No camera here</string>
+    <string name="camera_failed">The camera did not start</string>
+    <string name="camera_not_allowed">The camera is not allowed</string>
+    <string name="clip_failed">This video could not be opened</string>
+    <string name="allow_camera">Allow the camera in Settings, or open a video from your gallery.</string>
+    <string name="open_instead">Open a video from your gallery instead.</string>
+    <string name="open_settings">Open Settings</string>
+    <string name="no_sound">Recording without sound: the microphone is not allowed.</string>
+    <string name="record_failed">The recording could not start.</string>
+    <string name="sound_lost">Saved without sound: this kind of sound is not supported.</string>
+    <string name="saved">Saved to your gallery</string>
+    <string name="cancelled">Cancelled</string>
+    <string name="save_failed">The video could not be saved.</string>
+    <string name="vertical_video">Vertical video</string>
+    <string name="stage_hint">Whole picture. Tap a person to follow them.</string>
+    <string name="status_no_model">Fixed frame: no AI model yet</string>
+    <string name="status_ai_failed">The AI model failed on this picture</string>
+    <string name="status_choice">Following your choice</string>
+    <string name="status_auto">Following automatically</string>
+    <string name="status_searching">Looking for the person</string>
+    <string name="status_nobody">Nobody in the picture yet</string>
+    <string name="model_needed">Holy Crop needs its AI model to follow people.</string>
+    <string name="model_get">Get the AI model (%1$.1f MB)</string>
+    <string name="model_downloading">Downloading the AI model…</string>
+    <string name="model_loading">Preparing the AI model…</string>
+    <string name="model_failed">The AI model is not ready.</string>
+    <string name="try_again">Try again</string>
+    <string name="exporting">Making your vertical video…</string>
+    <string name="cancel">Cancel</string>
+    <string name="follow_auto">Follow automatically</string>
+    <string name="open_video">Open a video</string>
+    <string name="use_camera">Use the camera</string>
+    <string name="flip_camera">Switch camera</string>
+    <string name="save">Save</string>
+    <string name="save_video">Save the vertical video</string>
+    <string name="record">Record</string>
+    <string name="stop">Stop recording</string>
+</resources>
