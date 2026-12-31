@@ -36,7 +36,12 @@
     unlisten = await onModelProgress((id, bytes) => {
       if (id === downloading) received = bytes;
     });
-    await load();
+  });
+
+  // Also reloads when the installed models change elsewhere (e.g. an import).
+  $effect(() => {
+    void studio.status?.models;
+    void load();
   });
 
   onDestroy(() => unlisten?.());

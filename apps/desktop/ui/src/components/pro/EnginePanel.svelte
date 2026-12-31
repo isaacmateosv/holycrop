@@ -40,7 +40,10 @@
     try {
       const installed = await importModel(path);
       await studio.refreshStatus();
-      const id = baseName(installed).replace(/\.onnx$/i, "");
+      // A catalog model goes by its catalog id, which can differ from the file name.
+      const id =
+        studio.status?.models.find((m) => m.path === installed)?.id ??
+        baseName(installed).replace(/\.onnx$/i, "");
       studio.updateProfile((p) => (p.detector.model = id));
       studio.toast("success", "Model imported", id);
     } catch (err) {
