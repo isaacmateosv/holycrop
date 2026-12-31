@@ -14,9 +14,15 @@ export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 
 case "$target" in
   *-apple-ios*)
-    # Xcode exports the iOS SDK for its own tools; host build scripts must not see it.
-    unset SDKROOT LIBRARY_PATH CPATH
-    export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
+    # Xcode exports its SDK and puts its raw compilers first in PATH, which breaks crates that
+    # also build tools for the Mac. Start again with a clean environment.
+    if [ -z "${HOLYCROP_CLEAN_ENV:-}" ]; then
+      exec env -i HOLYCROP_CLEAN_ENV=1 HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" \
+        PATH="${CARGO_HOME:-$HOME/.cargo}/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+        IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}" \
+        CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}" \
+        "$root/scripts/$(basename "$0")" "$@"
+    fi
     library=libholycrop_mobile.a
     ;;
   *-linux-android)
@@ -28,8 +34,8 @@ case "$target" in
     export "CC_${target//-/_}=$clang"
     export "CXX_${target//-/_}=${clang}++"
     export "AR_${target//-/_}=$tools/llvm-ar"
-    # Google Play requires 16 KB pages. The C++ runtime is linked in, so one .so is enough.
-    export "CARGO_TARGET_${env_name}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-static-libstdc++"
+    # Google Play requires 16 KB pages.
+    export "CARGO_TARGET_${env_name}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384"
     library=libholycrop_mobile.so
     ;;
   *)
@@ -46,4 +52,11 @@ cargo "${args[@]}"
 if [ -n "$output" ]; then
   mkdir -p "$(dirname "$output")"
   cp "${CARGO_TARGET_DIR:-$root/target}/$target/$profile/$library" "$output"
+  case "$target" in
+    *-linux-android)
+      # ONNX Runtime is C++: ship the NDK's runtime next to the engine, and drop debug symbols.
+      cp "$tools/../sysroot/usr/lib/$target/libc++_shared.so" "$(dirname "$output")/"
+      "$tools/llvm-strip" --strip-debug "$output"
+      ;;
+  esac
 fi

@@ -41,3 +41,13 @@ Thumbs.db
 
 # Local agent tooling (machine-specific paths)
 /.claude/
+
+# Phone apps: generated Xcode project, Gradle output, compiled Rust engine
+/apps/mobile/ios/HolyCrop.xcodeproj/
+/apps/mobile/ios/Info.plist
+/apps/mobile/android/.gradle/
+/apps/mobile/android/.kotlin/
+/apps/mobile/android/build/
+/apps/mobile/android/app/build/
+/apps/mobile/android/app/src/main/jniLibs/
+/apps/mobile/android/local.properties
