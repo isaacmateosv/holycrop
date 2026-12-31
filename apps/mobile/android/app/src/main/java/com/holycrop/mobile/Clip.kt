@@ -177,6 +177,8 @@ class ClipPlayer(context: Context, uri: Uri, pipeline: LivePipeline, onError: ()
 object ClipExporter {
     class Result(val file: File, val soundLost: Boolean)
 
+    private const val MAX_PICTURE_WAIT_S = 30
+
     private val fileSound = setOf(MediaFormat.MIMETYPE_AUDIO_AAC, MediaFormat.MIMETYPE_AUDIO_AMR_NB, MediaFormat.MIMETYPE_AUDIO_AMR_WB)
 
     fun export(
@@ -226,7 +228,12 @@ object ClipExporter {
                     if (cancelled()) throw CancellationException()
                     encoder.error?.let { throw IOException("the encoder failed", it) }
                     // One picture at a time, so none is skipped.
-                    if (!arrived.tryAcquire(5, TimeUnit.SECONDS)) throw IOException("the decoder stopped")
+                    // A busy phone can take many seconds to deliver the first one.
+                    var waited = 0
+                    while (!arrived.tryAcquire(1, TimeUnit.SECONDS)) {
+                        if (cancelled()) throw CancellationException()
+                        if (++waited == MAX_PICTURE_WAIT_S) throw IOException("the decoder stopped")
+                    }
                     canvas.update(decoder.orientation)
                     val pts = timeUs / 1e6
                     val (w, h) = canvas.width to canvas.height

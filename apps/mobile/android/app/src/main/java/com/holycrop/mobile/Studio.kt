@@ -67,6 +67,13 @@ class Studio(app: Application) : AndroidViewModel(app) {
         private set
     var toast by mutableStateOf<Int?>(null)
         private set
+    /** The last video saved, offered for watching until something else starts. */
+    var saved by mutableStateOf<Uri?>(null)
+        private set
+    /** Shows everything the camera sees instead of the finished picture. */
+    var showsAll by mutableStateOf(false)
+        private set
+    private var setupDone by mutableStateOf(false)
     private var chosenZoom by mutableStateOf<Double?>(null)
 
     private val engine = Engine(app.filesDir.path)
@@ -89,7 +96,31 @@ class Studio(app: Application) : AndroidViewModel(app) {
     private class CameraFacts(val size: Size, val sensorDegrees: Int, val hasTransform: Boolean, val totalDegrees: Int)
 
     init {
-        if (engine.isModelInstalled) loadModel()
+        if (engine.isModelInstalled) {
+            setupDone = true
+            loadModel()
+        }
+    }
+
+    /** The welcome screen shows until the AI model works or the person goes on without it. */
+    val needsSetup get() = !setupDone
+
+    fun skipSetup() {
+        setupDone = true
+    }
+
+    fun reopenSetup() {
+        setupDone = false
+    }
+
+    fun toggleShowsAll() {
+        showsAll = !showsAll
+    }
+
+    fun noVideoApp() = say(R.string.no_video_app)
+
+    fun dismissSaved() {
+        saved = null
     }
 
     // ---- picture ----
@@ -127,7 +158,13 @@ class Studio(app: Application) : AndroidViewModel(app) {
 
     private fun applyFraming() = engine.setFraming(aspect, zoom)
 
+    /** A tap on the picture on screen, 0..1 from its top left. */
     fun tap(x: Float, y: Float) {
+        val crop = frame?.viewport ?: return
+        if (showsAll) tapCanvas(x, y) else tapCanvas(crop.left + x * crop.width(), crop.top + y * crop.height())
+    }
+
+    private fun tapCanvas(x: Float, y: Float) {
         if (model != Model.Ready) return say(R.string.model_first)
         engine.tap(x.toDouble(), y.toDouble())
         followsTap = true
@@ -143,6 +180,8 @@ class Studio(app: Application) : AndroidViewModel(app) {
     private fun begin(clip: Boolean) {
         source = Source.Starting
         frame = null
+        saved = null
+        showsAll = false
         followsTap = false
         chosenZoom = null
         pipeline.reset(clip)
@@ -303,6 +342,7 @@ class Studio(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             model = try {
                 withContext(Dispatchers.IO) { engine.loadModel() }
+                setupDone = true
                 Model.Ready
             } catch (e: EngineException) {
                 Model.Failed(e.message.orEmpty())
@@ -314,6 +354,7 @@ class Studio(app: Application) : AndroidViewModel(app) {
 
     fun startRecording() {
         if (source != Source.Camera || job != Job.Idle) return
+        saved = null
         try {
             val new = Recorder(getApplication(), Gallery.newFile(getApplication()), aspect)
             recorder = new
@@ -344,6 +385,7 @@ class Studio(app: Application) : AndroidViewModel(app) {
         val uri = clip ?: return
         if (job != Job.Idle) return
         player?.pause()
+        saved = null
         job = Job.Exporting(0f)
         exportCancelled = false
         val aspect = aspect
@@ -375,12 +417,11 @@ class Studio(app: Application) : AndroidViewModel(app) {
         try {
             val file = withContext(Dispatchers.Default) { make() }
             job = Job.Saving
-            withContext(Dispatchers.IO) { Gallery.save(getApplication(), file) }
-            say(R.string.saved)
+            saved = withContext(Dispatchers.IO) { Gallery.save(getApplication(), file) }
         } catch (_: CancellationException) {
             say(R.string.cancelled)
         } catch (e: Exception) {
-            android.util.Log.w("HolyCrop", "cannot save", e)
+            android.util.Log.w("HolyCrop", "cannot save: $e", e)
             say(R.string.save_failed)
         }
         job = Job.Idle

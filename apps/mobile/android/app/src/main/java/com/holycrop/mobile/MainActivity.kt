@@ -1,6 +1,7 @@
 package com.holycrop.mobile
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
                     useCamera = ::useCamera,
                     flipCamera = { studio.flipCamera(this) },
                     record = ::record,
+                    watch = ::watch,
                     openSettings = {
                         startActivity(
                             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
@@ -63,7 +65,7 @@ class MainActivity : ComponentActivity() {
             )
         }
         // Also after the system rebuilt this screen: the camera belongs to the new one.
-        if (studio.source == Source.None || studio.source == Source.Camera) useCamera()
+        if (!studio.needsSetup && (studio.source == Source.None || studio.source == Source.Camera)) useCamera()
     }
 
     override fun onStart() {
@@ -96,6 +98,16 @@ class MainActivity : ComponentActivity() {
             studio.job is Job.Recording -> studio.stopRecording()
             has(Manifest.permission.RECORD_AUDIO) -> studio.startRecording()
             else -> askMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    private fun watch(video: Uri) {
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(video, "video/mp4")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            startActivity(view)
+        } catch (_: ActivityNotFoundException) {
+            studio.noVideoApp()
         }
     }
 

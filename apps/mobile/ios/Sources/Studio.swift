@@ -33,6 +33,11 @@ final class Studio {
     private(set) var toast: String?
     /// A finished video the photo library did not take.
     private(set) var unsaved: URL?
+    /// The last video saved, offered for watching until something else starts.
+    private(set) var saved: URL?
+    /// Shows everything the camera sees instead of the finished picture.
+    private(set) var showsAll = false
+    private var setupDone = false
     /// Nil picks a zoom that leaves room to follow.
     private(set) var chosenZoom: Double?
 
@@ -66,7 +71,40 @@ final class Studio {
             model = .failed(String(localized: "There is no room to store the app's data."))
         }
         pipeline?.onFrame = { [weak self] in self?.show($0) }
-        if engine?.isModelInstalled == true { loadModel() }
+        Self.removeLeftovers()
+        if engine?.isModelInstalled == true {
+            setupDone = true
+            loadModel()
+        }
+    }
+
+    /// Videos the app was still holding when it was last closed.
+    private static func removeLeftovers() {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory
+        for name in (try? files.contentsOfDirectory(atPath: folder.path)) ?? []
+        where name.hasPrefix("import-") || name.hasPrefix("HolyCrop-") {
+            try? files.removeItem(at: folder.appending(path: name))
+        }
+    }
+
+    // MARK: First launch
+
+    /// The welcome screen shows until the AI model works or the person goes on without it.
+    var needsSetup: Bool { !setupDone }
+
+    func setUp() {
+        downloadModel()
+        if source == .none { startCamera() }
+    }
+
+    func skipSetup() {
+        setupDone = true
+        if source == .none { startCamera() }
+    }
+
+    func reopenSetup() {
+        setupDone = false
     }
 
     // MARK: Picture
@@ -78,7 +116,7 @@ final class Studio {
         frame = new
         if shapeChanged { applyFraming() }
         if new.snapshot.missedTaps > missedTaps {
-            say(String(localized: "Nobody found there. Tap a person inside a box."))
+            say(String(localized: "Nobody found there. Tap on a person."))
             followsTap = false
         }
         missedTaps = new.snapshot.missedTaps
@@ -108,7 +146,17 @@ final class Studio {
         engine?.setFraming(aspect, zoom: zoom)
     }
 
+    func toggleShowsAll() {
+        showsAll.toggle()
+    }
+
+    /// A tap on the picture on screen, 0...1 from its top left.
     func tap(_ point: CGPoint) {
+        guard let crop = frame?.viewport else { return }
+        let point =
+            showsAll
+            ? point
+            : CGPoint(x: crop.minX + point.x * crop.width, y: crop.minY + point.y * crop.height)
         guard model == .ready else {
             say(String(localized: "Get the AI model first, then tap a person."))
             return
@@ -183,6 +231,8 @@ final class Studio {
     private func begin(_ new: Source, clip: Bool) {
         source = new
         frame = nil
+        discardSaved()
+        showsAll = false
         followsTap = false
         chosenZoom = nil
         pipeline?.reset(clip: clip)
@@ -203,7 +253,7 @@ final class Studio {
     }
 
     func becameActive() {
-        if source == .none { startCamera() }
+        if source == .none, !needsSetup { startCamera() }
         if job == .idle { player?.play() }
     }
 
@@ -239,6 +289,7 @@ final class Studio {
             do {
                 try await Self.inBackground { try engine.loadModel() }
                 model = .ready
+                setupDone = true
             } catch {
                 model = .failed(error.localizedDescription)
             }
@@ -261,6 +312,7 @@ final class Studio {
 
     private func startRecording() {
         guard source == .camera, job == .idle else { return }
+        discardSaved()
         job = .recording(.now)
         camera.lockRotation(true)
         Task {
@@ -305,6 +357,7 @@ final class Studio {
     func exportClip() {
         guard job == .idle, let clipURL, let fork = engine?.forkForExport() else { return }
         player?.pause()
+        discardSaved()
         job = .exporting(0)
         let aspect = aspect
         UIApplication.shared.isIdleTimerDisabled = true
@@ -335,7 +388,7 @@ final class Studio {
             job = .saving
             do {
                 try await PhotoLibrary.save(url)
-                say(String(localized: "Saved to Photos"))
+                saved = url
             } catch {
                 // Never lose a finished video: offer it through the share sheet.
                 unsaved = url
@@ -346,6 +399,16 @@ final class Studio {
             say(String(localized: "The video could not be saved."))
         }
         job = .idle
+    }
+
+    func discardSaved() {
+        if let saved { try? FileManager.default.removeItem(at: saved) }
+        saved = nil
+    }
+
+    /// While a saved video plays on top, an opened one waits.
+    func watching(_ active: Bool) {
+        if active { player?.pause() } else if job == .idle { player?.play() }
     }
 
     func discardUnsaved() {

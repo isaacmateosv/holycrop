@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="nobody_there">No hay nadie ahí. Toca a una persona dentro de un recuadro.</string>
+    <string name="nobody_there">No hay nadie ahí. Toca a una persona.</string>
     <string name="model_first">Descarga primero el modelo de IA y luego toca a una persona.</string>
     <string name="no_camera">Aquí no hay cámara</string>
     <string name="camera_failed">La cámara no arrancó</string>
@@ -15,18 +15,10 @@
     <string name="saved">Guardado en tu galería</string>
     <string name="cancelled">Cancelado</string>
     <string name="save_failed">No se pudo guardar el video.</string>
-    <string name="vertical_video">Video vertical</string>
-    <string name="stage_hint">Imagen completa. Toca a una persona para seguirla.</string>
-    <string name="status_no_model">Encuadre fijo: falta el modelo de IA</string>
     <string name="status_ai_failed">El modelo de IA falló con esta imagen</string>
     <string name="status_choice">Siguiendo a quien elegiste</string>
-    <string name="status_auto">Siguiendo automáticamente</string>
     <string name="status_searching">Buscando a la persona</string>
     <string name="status_nobody">Todavía no hay nadie en la imagen</string>
-    <string name="model_needed">Holy Crop necesita su modelo de IA para seguir a las personas.</string>
-    <string name="model_get">Descargar el modelo de IA (%1$.1f MB)</string>
-    <string name="model_downloading">Descargando el modelo de IA…</string>
-    <string name="model_loading">Preparando el modelo de IA…</string>
     <string name="model_failed">El modelo de IA no está listo.</string>
     <string name="try_again">Reintentar</string>
     <string name="exporting">Creando tu video vertical…</string>
@@ -39,4 +31,21 @@
     <string name="save_video">Guardar el video vertical</string>
     <string name="record">Grabar</string>
     <string name="stop">Detener la grabación</string>
+    <string name="welcome">Graba a personas. Siempre quedan en la imagen.</string>
+    <string name="welcome_download">Necesita una única descarga de %1$.1f&#160;MB.</string>
+    <string name="start">Empezar</string>
+    <string name="without_following">Continuar sin seguimiento</string>
+    <string name="getting_ready">Preparando…</string>
+    <string name="tap_hint">Toca a una persona para seguirla</string>
+    <string name="following_off">Seguimiento apagado</string>
+    <string name="turn_on">Activar</string>
+    <string name="picture_hint">Tu video. Toca a una persona para seguirla.</string>
+    <string name="show_all">Ver todo</string>
+    <string name="show_video">Ver el video</string>
+    <string name="shape_zoom">Formato y zoom</string>
+    <string name="shape">Formato</string>
+    <string name="zoom">Zoom</string>
+    <string name="watch">Ver</string>
+    <string name="close">Cerrar</string>
+    <string name="no_video_app">No hay ninguna app para ver videos.</string>
 </resources>

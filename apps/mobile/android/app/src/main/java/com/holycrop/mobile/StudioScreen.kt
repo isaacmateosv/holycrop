@@ -1,7 +1,7 @@
 package com.holycrop.mobile
 
-import android.graphics.RectF
 import android.graphics.SurfaceTexture
+import android.net.Uri
 import android.os.SystemClock
 import android.text.format.DateUtils
 import android.view.Surface
@@ -17,10 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,25 +28,34 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -69,7 +75,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
@@ -78,7 +83,7 @@ private val Studio950 = Color(0xFF0B0D10)
 private val Panel = Color(0xFF151920)
 private val Green = Color(0xFF22E584)
 private val Red = Color(0xFFFF4D4F)
-private val Amber = Color(0xFFFFB020)
+private val Glass = Color(0xD9151920)
 
 private val Colors = darkColorScheme(
     primary = Green, onPrimary = Color.Black,
@@ -92,88 +97,265 @@ class Actions(
     val useCamera: () -> Unit,
     val flipCamera: () -> Unit,
     val record: () -> Unit,
+    val watch: (Uri) -> Unit,
     val openSettings: () -> Unit,
 )
 
+/** One picture, one big button. The picture is the video that gets saved. */
 @Composable
 fun StudioScreen(studio: Studio, actions: Actions) = MaterialTheme(colorScheme = Colors) {
-    androidx.compose.runtime.CompositionLocalProvider(
-        androidx.compose.material3.LocalContentColor provides Colors.onSurface,
+    CompositionLocalProvider(LocalContentColor provides Colors.onSurface) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(Studio950).safeDrawingPadding()) {
+            val wide = maxWidth > maxHeight
+            if (studio.needsSetup) {
+                Welcome(studio, actions)
+            } else if (wide) {
+                Row(Modifier.fillMaxSize()) {
+                    Picture(studio, actions, Modifier.weight(1f).fillMaxHeight())
+                    Column(
+                        Modifier.width(96.dp).fillMaxHeight().padding(vertical = 12.dp),
+                        Arrangement.SpaceEvenly, Alignment.CenterHorizontally,
+                    ) { Buttons(studio, actions, wide = true) }
+                }
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    Picture(studio, actions, Modifier.weight(1f).fillMaxWidth())
+                    Row(
+                        Modifier.height(104.dp).fillMaxWidth().padding(horizontal = 12.dp),
+                        Arrangement.SpaceEvenly, Alignment.CenterVertically,
+                    ) { Buttons(studio, actions, wide = false) }
+                }
+            }
+            studio.toast?.let { Toast(it, Modifier.align(Alignment.TopCenter)) }
+        }
+    }
+}
+
+// ---- first launch ----
+
+/** Says what the app does and gets the AI model with one button. */
+@Composable
+private fun Welcome(studio: Studio, actions: Actions) = Box(Modifier.fillMaxSize(), Alignment.Center) {
+    Column(
+        Modifier.widthIn(max = 340.dp).verticalScroll(rememberScrollState()).padding(24.dp),
+        Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.fillMaxSize().background(Studio950)) {
-            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
-                val wide = maxWidth > maxHeight
-                if (wide) {
-                    Row(Modifier.fillMaxSize()) {
-                        Content(studio, actions, wide = true, Modifier.weight(1f).fillMaxHeight())
-                        Controls(studio, actions, wide = true, Modifier.width(250.dp).fillMaxHeight())
+        Icon(painterResource(R.drawable.ic_person), null, Modifier.size(56.dp), tint = Green)
+        Text(
+            stringResource(R.string.welcome), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center,
+        )
+        when (val model = studio.model) {
+            Model.Missing, is Model.Failed -> {
+                val failed = model as? Model.Failed
+                Text(
+                    if (failed == null) stringResource(R.string.welcome_download, studio.modelMegabytes)
+                    else stringResource(R.string.model_failed),
+                    color = Colors.onSurfaceVariant, textAlign = TextAlign.Center,
+                )
+                failed?.let {
+                    Text(it.reason, style = MaterialTheme.typography.bodySmall, color = Colors.onSurfaceVariant, maxLines = 3)
+                }
+                val start = {
+                    studio.downloadModel()
+                    if (studio.source == Source.None) actions.useCamera()
+                }
+                Button(start, Modifier.fillMaxWidth().height(52.dp)) {
+                    Text(stringResource(if (failed == null) R.string.start else R.string.try_again))
+                }
+                TextButton({
+                    studio.skipSetup()
+                    if (studio.source == Source.None) actions.useCamera()
+                }) { Text(stringResource(R.string.without_following)) }
+            }
+            is Model.Downloading -> {
+                Text(stringResource(R.string.getting_ready), color = Colors.onSurfaceVariant)
+                LinearProgressIndicator({ model.done }, Modifier.fillMaxWidth())
+            }
+            Model.Loading, Model.Ready -> {
+                Text(stringResource(R.string.getting_ready), color = Colors.onSurfaceVariant)
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+// ---- picture ----
+
+@Composable
+private fun Picture(studio: Studio, actions: Actions, modifier: Modifier) = Box(modifier, Alignment.Center) {
+    val source = studio.source
+    val frame = studio.frame
+    var options by remember { mutableStateOf(false) }
+    LaunchedEffect(studio.job is Job.Exporting) { options = false }
+    when {
+        source is Source.Problem -> ProblemView(source, actions)
+        frame == null -> CircularProgressIndicator()
+        else -> {
+            val ratio =
+                if (studio.showsAll) frame.width.toFloat() / frame.height
+                else studio.aspect.width.toFloat() / studio.aspect.height
+            Fit(ratio) { View(studio, frame, it) }
+            // The preview waits while a video is being made, so there is nothing to say about it.
+            if (source != Source.Clip || studio.job == Job.Idle) Hints(studio, Modifier.align(Alignment.TopCenter).padding(10.dp))
+            Column(
+                Modifier.align(Alignment.BottomCenter).padding(10.dp).widthIn(max = 420.dp),
+                Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally,
+            ) {
+                val job = studio.job
+                val saved = studio.saved
+                if (job is Job.Exporting) {
+                    ExportCard(job.done, studio::cancelExport)
+                } else if (saved != null) {
+                    SavedCard({ actions.watch(saved) }, studio::dismissSaved)
+                }
+                if (options) Options(studio)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val label = stringResource(R.string.shape_zoom)
+                    Pill({ options = !options }, Modifier.semantics { contentDescription = label }) {
+                        Text(studio.aspect.label)
+                        Icon(painterResource(if (options) R.drawable.ic_close else R.drawable.ic_expand), null, Modifier.size(18.dp))
                     }
-                } else {
-                    Column(Modifier.fillMaxSize()) {
-                        Content(studio, actions, wide = false, Modifier.weight(1f).fillMaxWidth())
-                        Controls(studio, actions, wide = false, Modifier.fillMaxWidth())
+                    Pill(studio::toggleShowsAll) {
+                        Text(stringResource(if (studio.showsAll) R.string.show_video else R.string.show_all))
                     }
                 }
-                studio.toast?.let { Toast(it, Modifier.align(Alignment.TopCenter)) }
             }
         }
     }
 }
 
+/** The picture. Tap a person to follow them. */
 @Composable
-private fun Content(studio: Studio, actions: Actions, wide: Boolean, modifier: Modifier) =
-    Column(modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        StatusBar(studio)
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val source = studio.source
-            val frame = studio.frame
-            when {
-                source is Source.Problem -> ProblemView(source, actions)
-                frame == null -> CircularProgressIndicator()
-                else -> Pictures(studio, frame, wide)
-            }
-        }
-        ModelCard(studio)
-        Spacer(Modifier.height(4.dp))
-    }
-
-// ---- pictures ----
-
-/** The whole picture with the moving frame, and the vertical result. */
-@Composable
-private fun Pictures(studio: Studio, frame: LiveFrame, wide: Boolean) {
-    val result = @Composable { modifier: Modifier ->
-        val shape = RoundedCornerShape(10.dp)
-        val label = stringResource(R.string.vertical_video)
+private fun View(studio: Studio, frame: LiveFrame, modifier: Modifier) {
+    val label = stringResource(R.string.picture_hint)
+    val all = studio.showsAll
+    Box(
+        modifier.clip(RoundedCornerShape(12.dp)).semantics { contentDescription = label }.pointerInput(Unit) {
+            detectTapGestures { studio.tap(it.x / size.width, it.y / size.height) }
+        },
+    ) {
         Screen(
-            studio.pipeline, LivePipeline.Screen.Result,
-            modifier.clip(shape).border(2.dp, Green, shape).semantics { contentDescription = label },
+            studio.pipeline, if (all) LivePipeline.Screen.Stage else LivePipeline.Screen.Result, Modifier.fillMaxSize(),
+        )
+        Canvas(Modifier.fillMaxSize()) { overlay(frame, all) }
+    }
+}
+
+/** A ring at the feet of everyone who can be followed, green for the person being followed. */
+private fun DrawScope.overlay(frame: LiveFrame, all: Boolean) {
+    val shown = if (all) WHOLE else frame.viewport
+    fun x(v: Float) = (v - shown.left) / shown.width() * size.width
+    fun y(v: Float) = (v - shown.top) / shown.height() * size.height
+
+    if (all) {
+        val at = Offset(x(frame.viewport.left), y(frame.viewport.top))
+        val end = Offset(x(frame.viewport.right), y(frame.viewport.bottom))
+        val shade = Color.Black.copy(alpha = 0.5f)
+        drawRect(shade, Offset.Zero, Size(size.width, at.y))
+        drawRect(shade, Offset(0f, end.y), Size(size.width, (size.height - end.y).coerceAtLeast(0f)))
+        drawRect(shade, Offset(0f, at.y), Size(at.x, end.y - at.y))
+        drawRect(shade, Offset(end.x, at.y), Size((size.width - end.x).coerceAtLeast(0f), end.y - at.y))
+        drawRoundRect(
+            Color.White, at, Size(end.x - at.x, end.y - at.y), CornerRadius(4.dp.toPx()), Stroke(2.dp.toPx()),
         )
     }
-    val aspect = studio.aspect.width.toFloat() / studio.aspect.height
-    if (frame.height > frame.width && !wide) {
-        Fit(frame.width.toFloat() / frame.height) { Stage(studio, frame, it) }
-        Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.BottomEnd) {
-            result(Modifier.height(200.dp).aspectRatio(aspect, matchHeightConstraintsFirst = true))
-        }
-    } else if (wide) {
-        Row(
-            Modifier.fillMaxSize(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-        ) {
-            Box(Modifier.weight(1f).fillMaxHeight(), Alignment.Center) {
-                Fit(frame.width.toFloat() / frame.height) { Stage(studio, frame, it) }
-            }
-            result(Modifier.fillMaxHeight().aspectRatio(aspect, matchHeightConstraintsFirst = true))
-        }
-    } else {
-        Column(
-            Modifier.fillMaxSize(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally,
-        ) {
-            Stage(studio, frame, Modifier.fillMaxWidth().aspectRatio(frame.width.toFloat() / frame.height))
-            Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { Fit(aspect) { result(it) } }
-        }
+    for (person in frame.snapshot.people) {
+        val width = (x(person.rect.right) - x(person.rect.left)) * 1.2f
+        val height = width * 0.28f
+        drawOval(
+            if (person.isTarget) Green else Color.White.copy(alpha = 0.6f),
+            Offset(x(person.rect.centerX()) - width / 2, y(person.rect.bottom) - height / 2), Size(width, height),
+            style = Stroke((if (person.isTarget) 3.dp else 1.5.dp).toPx()),
+        )
     }
 }
+
+/** What is going on, in one short line. */
+@Composable
+private fun Hints(studio: Studio, modifier: Modifier) = Row(modifier, Arrangement.spacedBy(8.dp)) {
+    val snapshot = studio.frame?.snapshot ?: Snapshot()
+    val recording = studio.job as? Job.Recording
+    if (recording != null) {
+        val seconds by produceState(0L, recording) {
+            while (true) {
+                value = (SystemClock.elapsedRealtime() - recording.since) / 1000
+                delay(250)
+            }
+        }
+        Pill {
+            Box(Modifier.size(9.dp).background(Red, CircleShape))
+            Text(DateUtils.formatElapsedTime(seconds))
+        }
+    }
+    when {
+        studio.model == Model.Loading -> Pill { Text(stringResource(R.string.getting_ready)) }
+        studio.model != Model.Ready -> Pill(studio::reopenSetup) {
+            Text(stringResource(R.string.following_off))
+            Text(stringResource(R.string.turn_on), color = Green)
+        }
+        !snapshot.aiOk -> Pill { Text(stringResource(R.string.status_ai_failed)) }
+        studio.followsTap -> {
+            val stop = stringResource(R.string.follow_auto)
+            Pill(studio::followAutomatically, Modifier.semantics { contentDescription = stop }) {
+                Text(
+                    stringResource(
+                        if (snapshot.status == LockStatus.Locked) R.string.status_choice else R.string.status_searching,
+                    ),
+                )
+                Icon(painterResource(R.drawable.ic_close), null, Modifier.size(18.dp))
+            }
+        }
+        snapshot.status == LockStatus.Idle -> Pill { Text(stringResource(R.string.status_nobody)) }
+        // Once filming, the picture says enough.
+        recording == null -> Pill { Text(stringResource(R.string.tap_hint)) }
+    }
+}
+
+@Composable
+private fun Pill(onClick: (() -> Unit)? = null, modifier: Modifier = Modifier, content: @Composable () -> Unit) = Row(
+    modifier.clip(CircleShape).background(Glass)
+        .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+        .heightIn(min = if (onClick != null) 44.dp else 36.dp).padding(horizontal = 14.dp),
+    Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+) { content() }
+
+@Composable
+private fun Options(studio: Studio) = Card {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(stringResource(R.string.shape))
+        Segments(Aspect.entries, studio.aspect, { it.label }, studio.job == Job.Idle, studio::chooseAspect)
+        Text(stringResource(R.string.zoom))
+        Segments(
+            listOf(1.0, 1.5, 2.0), studio.zoom, { if (it == 1.5) "1.5×" else "${it.toInt()}×" }, true, studio::chooseZoom,
+        )
+    }
+}
+
+@Composable
+private fun SavedCard(watch: () -> Unit, dismiss: () -> Unit) = Card {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            stringResource(R.string.saved), Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        Button(watch) { Text(stringResource(R.string.watch)) }
+        IconButton(dismiss) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.close)) }
+    }
+}
+
+@Composable
+private fun ExportCard(done: Float, cancel: () -> Unit) = Card {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.exporting))
+            LinearProgressIndicator({ done }, Modifier.fillMaxWidth())
+        }
+        OutlinedButton(cancel) { Text(stringResource(R.string.cancel)) }
+    }
+}
+
+@Composable
+private fun Card(content: @Composable () -> Unit) =
+    Box(Modifier.fillMaxWidth().background(Glass, RoundedCornerShape(16.dp)).padding(12.dp)) { content() }
 
 /** Gives [content] the largest size of this shape that fits. */
 @Composable
@@ -184,40 +366,6 @@ private fun Fit(ratio: Float, content: @Composable (Modifier) -> Unit) =
             else Modifier.size(maxWidth, maxWidth / ratio),
         )
     }
-
-/** The source picture. Tap a person to follow them. */
-@Composable
-private fun Stage(studio: Studio, frame: LiveFrame, modifier: Modifier) {
-    val label = stringResource(R.string.stage_hint)
-    Box(
-        modifier.clip(RoundedCornerShape(8.dp)).semantics { contentDescription = label }.pointerInput(Unit) {
-            detectTapGestures { studio.tap(it.x / size.width, it.y / size.height) }
-        },
-    ) {
-        Screen(studio.pipeline, LivePipeline.Screen.Stage, Modifier.fillMaxSize())
-        Canvas(Modifier.fillMaxSize()) { overlay(frame) }
-    }
-}
-
-private fun DrawScope.overlay(frame: LiveFrame) {
-    fun place(r: RectF) = Offset(r.left * size.width, r.top * size.height) to
-        Size(r.width() * size.width, r.height() * size.height)
-
-    val (at, crop) = place(frame.viewport)
-    val shade = Color.Black.copy(alpha = 0.5f)
-    drawRect(shade, Offset.Zero, Size(size.width, at.y))
-    drawRect(shade, Offset(0f, at.y + crop.height), Size(size.width, (size.height - at.y - crop.height).coerceAtLeast(0f)))
-    drawRect(shade, Offset(0f, at.y), Size(at.x, crop.height))
-    drawRect(shade, Offset(at.x + crop.width, at.y), Size((size.width - at.x - crop.width).coerceAtLeast(0f), crop.height))
-    for (person in frame.snapshot.people) {
-        val (corner, box) = place(person.rect)
-        drawRoundRect(
-            if (person.isTarget) Green else Color.White.copy(alpha = 0.75f), corner, box, CornerRadius(5.dp.toPx()),
-            Stroke((if (person.isTarget) 2.5.dp else 1.5.dp).toPx()),
-        )
-    }
-    drawRoundRect(Green, at, crop, CornerRadius(4.dp.toPx()), Stroke(2.dp.toPx()))
-}
 
 /** A view the pipeline draws on. */
 @Composable
@@ -266,106 +414,6 @@ private fun ProblemView(problem: Source.Problem, actions: Actions) = Column(
     }
 }
 
-// ---- status and model ----
-
-@Composable
-private fun StatusBar(studio: Studio) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 32.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-) {
-    val snapshot = studio.frame?.snapshot ?: Snapshot()
-    val (color, text) = when {
-        studio.model != Model.Ready -> Color.Gray to R.string.status_no_model
-        !snapshot.aiOk -> Red to R.string.status_ai_failed
-        snapshot.status == LockStatus.Locked ->
-            Green to if (studio.followsTap) R.string.status_choice else R.string.status_auto
-        snapshot.status == LockStatus.Idle -> Color.Gray to R.string.status_nobody
-        else -> Amber to R.string.status_searching
-    }
-    Box(Modifier.size(9.dp).background(color, CircleShape))
-    Text(stringResource(text), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-    (studio.job as? Job.Recording)?.let { recording ->
-        val seconds by produceState(0L, recording) {
-            while (true) {
-                value = (SystemClock.elapsedRealtime() - recording.since) / 1000
-                delay(250)
-            }
-        }
-        Box(Modifier.size(9.dp).background(Red, CircleShape))
-        Text(DateUtils.formatElapsedTime(seconds))
-    }
-}
-
-/** Offers the AI model in one tap, from the first launch until it is loaded. */
-@Composable
-private fun ModelCard(studio: Studio) {
-    val model = studio.model
-    if (model == Model.Ready) return
-    Column(
-        Modifier.widthIn(max = 460.dp).fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(12.dp),
-        Arrangement.spacedBy(10.dp),
-    ) {
-        when (model) {
-            Model.Missing -> {
-                Text(stringResource(R.string.model_needed))
-                Button(studio::downloadModel, Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.model_get, studio.modelMegabytes))
-                }
-            }
-            is Model.Downloading -> {
-                Text(stringResource(R.string.model_downloading))
-                LinearProgressIndicator({ model.done }, Modifier.fillMaxWidth())
-            }
-            Model.Loading -> Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                Text(stringResource(R.string.model_loading))
-            }
-            is Model.Failed -> {
-                Text(stringResource(R.string.model_failed))
-                Text(model.reason, style = MaterialTheme.typography.bodySmall, color = Colors.onSurfaceVariant, maxLines = 3)
-                OutlinedButton(studio::downloadModel) { Text(stringResource(R.string.try_again)) }
-            }
-            Model.Ready -> Unit
-        }
-    }
-}
-
-// ---- controls ----
-
-@Composable
-private fun Controls(studio: Studio, actions: Actions, wide: Boolean, modifier: Modifier) =
-    Box(modifier.background(Panel).padding(12.dp), contentAlignment = Alignment.Center) {
-        val exporting = studio.job as? Job.Exporting
-        // Keeps its place, so the pictures do not jump when an export starts.
-        Column(
-            Modifier.widthIn(max = 460.dp).alpha(if (exporting == null) 1f else 0f),
-            Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally,
-        ) {
-            Framing(studio, enabled = exporting == null)
-            Buttons(studio, actions, wide)
-        }
-        if (exporting != null) {
-            Column(
-                Modifier.widthIn(max = 460.dp).fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally,
-            ) {
-                Text(stringResource(R.string.exporting))
-                LinearProgressIndicator({ exporting.done }, Modifier.fillMaxWidth())
-                OutlinedButton(studio::cancelExport) { Text(stringResource(R.string.cancel)) }
-            }
-        }
-    }
-
-@Composable
-private fun ColumnScope.Framing(studio: Studio, enabled: Boolean) {
-    Segments(Aspect.entries, studio.aspect, { it.label }, enabled && studio.job == Job.Idle, studio::chooseAspect)
-    Segments(listOf(1.0, 1.5, 2.0), studio.zoom, { if (it == 1.5) "1.5×" else "${it.toInt()}×" }, enabled, studio::chooseZoom)
-    FilledTonalButton(studio::followAutomatically, Modifier.fillMaxWidth(), enabled = enabled && studio.followsTap) {
-        Icon(painterResource(R.drawable.ic_person), null, Modifier.size(20.dp))
-        Text(stringResource(R.string.follow_auto), Modifier.padding(start = 8.dp), maxLines = 1)
-    }
-}
-
 @Composable
 private fun <T> Segments(options: List<T>, selected: T, label: (T) -> String, enabled: Boolean, choose: (T) -> Unit) =
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -377,18 +425,18 @@ private fun <T> Segments(options: List<T>, selected: T, label: (T) -> String, en
         }
     }
 
+// ---- buttons ----
+
 @Composable
-private fun Buttons(studio: Studio, actions: Actions, wide: Boolean) = Row(
-    Modifier.widthIn(max = 360.dp).fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically,
-) {
+private fun Buttons(studio: Studio, actions: Actions, wide: Boolean) {
     val idle = studio.job == Job.Idle
     Round(R.drawable.ic_video, R.string.open_video, idle, actions.openVideo)
     Box(Modifier.height(72.dp), contentAlignment = Alignment.Center) {
         when {
-            studio.job == Job.Saving -> CircularProgressIndicator()
+            studio.job == Job.Saving || studio.job is Job.Exporting -> CircularProgressIndicator()
             studio.source == Source.Clip -> {
                 val label = stringResource(R.string.save_video)
-                Button(studio::exportClip, Modifier.height(48.dp).semantics { contentDescription = label }, enabled = idle) {
+                Button(studio::exportClip, Modifier.height(52.dp).semantics { contentDescription = label }) {
                     Icon(painterResource(R.drawable.ic_save), null, Modifier.size(20.dp))
                     if (!wide) Text(stringResource(R.string.save), Modifier.padding(start = 8.dp), maxLines = 1)
                 }
@@ -427,7 +475,7 @@ private fun Round(@DrawableRes icon: Int, @StringRes label: Int, enabled: Boolea
 @Composable
 private fun Toast(@StringRes text: Int, modifier: Modifier) = Text(
     stringResource(text),
-    modifier.padding(top = 40.dp, start = 24.dp, end = 24.dp).background(Color(0xF02B323D), CircleShape)
+    modifier.padding(top = 60.dp, start = 24.dp, end = 24.dp).background(Color(0xF02B323D), CircleShape)
         .padding(horizontal = 16.dp, vertical = 10.dp).semantics { liveRegion = LiveRegionMode.Polite },
     textAlign = TextAlign.Center,
 )

@@ -6,7 +6,7 @@ version in the photo library. Everything runs on the phone.
 | In the first version | Not yet |
 |---|---|
 | Live camera, front and back | Batch queue |
-| One-tap AI model download, usable at once | Online videos and streams |
+| One **Start** button gets the AI model and the camera ready | Online videos and streams |
 | Follows automatically; tap a person to choose | OBS and the other live outputs |
 | Vertical preview, 9:16, 4:5 or 1:1, with zoom | Your own ONNX models, Red Zone editing |
 | Records with sound; saves a vertical copy of an existing video | |
@@ -34,6 +34,10 @@ is one screen, which is small in SwiftUI and Compose.
 
 Details worth knowing:
 
+* There is one picture, and it is the video being saved. Rings mark the people who can be tapped, green
+  for the one being followed; they are not recorded. *See everything* shows the whole camera picture
+  with the frame outlined, to pick someone outside it.
+* The first launch asks for one tap: it downloads the AI model and starts the camera.
 * The model loads into the running session, so following starts while the preview keeps going.
 * An upright phone already films 9:16, which leaves no room to pan. Upright pictures therefore start
   at 1.5× zoom; wide pictures start at 1×.

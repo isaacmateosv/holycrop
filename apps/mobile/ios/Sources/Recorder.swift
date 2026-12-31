@@ -102,7 +102,7 @@ final class Recorder: @unchecked Sendable {
 enum PhotoLibrary {
     struct Denied: Error {}
 
-    /// Copies a finished video into the photo library, then deletes the file.
+    /// Copies a finished video into the photo library.
     static func save(_ url: URL) async throws {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else { throw Denied() }
@@ -111,6 +111,5 @@ enum PhotoLibrary {
             options.shouldMoveFile = false
             PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: url, options: options)
         }
-        try? FileManager.default.removeItem(at: url)
     }
 }
