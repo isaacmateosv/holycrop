@@ -68,6 +68,7 @@ a slow detector never stalls the 60 FPS output. Details: [ARCHITECTURE.md](docs/
 | [Camera guides](docs/CAMERA_GUIDES.md) | Canon EOS M50 and other DSLRs, iPhone, Android, capture cards, network cameras |
 | [Architecture](docs/ARCHITECTURE.md) | How it works: engine design, threading, capture, tracking, file formats, security |
 | [Building](docs/BUILDING.md) | How it is built: toolchain, bundled native pieces, CI and the release pipeline |
+| [iPhone and Android](docs/MOBILE.md) | The phone apps: what they do and how to build them |
 | [Contributing](docs/CONTRIBUTING.md) | Setup, checks and code rules |
 | [Docker](docker/README.md) | Headless worker (live/batch) and the ONNX model forge |
 | [Release checklist](docs/RELEASE_CHECKLIST.md) | Decisions, credentials and manual QA before a public release |

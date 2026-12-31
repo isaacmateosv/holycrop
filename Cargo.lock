@@ -2059,6 +2059,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "holycrop-mobile"
+version = "0.2.2"
+dependencies = [
+ "holycrop-core",
+ "jni 0.21.1",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "holycrop-outputs"
 version = "0.2.2"
 dependencies = [

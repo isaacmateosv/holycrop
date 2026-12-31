@@ -10,6 +10,8 @@ Svelte 5 UI. Apple Silicon macOS is Tier 1; Windows and Linux are supported.
 | `crates/holycrop-core` | GUI-free engine: sources + grabber, URL resolver (yt-dlp), ONNX inference, ByteTrack tracker, subject lock, ROI + gimbal math, scene cuts, export, `BatchEngine`, `LivePipeline` |
 | `crates/holycrop-outputs` | Output sinks (Syphon, Spout2, v4l2loopback, shared-memory ring, SRT/UDP/RTMP) + OBS WebSocket v5 client |
 | `crates/holycrop-cli` | Headless `holycrop-cli` (`info`, `run`, `batch`, `probe`, `devices`, `resolver`, `profile`, `models`) |
+| `crates/holycrop-mobile` | The engine for the phone apps: C (iOS) and JNI (Android) interfaces over `holycrop-core` |
+| `apps/mobile/ios`, `apps/mobile/android` | Native SwiftUI and Kotlin/Compose apps (`docs/MOBILE.md`); pixels stay in native code, Rust decides the crop |
 | `apps/desktop/src-tauri` | Tauri v2 shell `holycrop-desktop`: IPC commands (`src/commands`), preview channel, tray, notifications, updater |
 | `apps/desktop/ui` | Svelte 5 + Vite 8 + Tailwind v4 frontend: store `src/lib/studio.svelte.ts`, IPC `src/lib/api.ts` + `types.ts`, components in `src/components` |
 | `obs-plugin/` | Optional OBS source reading the shared-memory ring (C++/CMake, libobs) |
@@ -33,6 +35,8 @@ pnpm run build                                          # frontend production bu
 pnpm tauri build                                        # bundled app (.app/.dmg, .msi/.exe, .deb/.AppImage)
 cargo clippy --workspace --all-targets --target aarch64-apple-darwin -- -D warnings   # Apple Silicon check from Intel
 cargo run -p holycrop-cli -- run -i clip.mp4 --model none -o out.mp4               # headless export
+scripts/build-ios.sh                                    # iPhone app for the simulator (Xcode + XcodeGen)
+(cd apps/mobile/android && ./gradlew assembleDebug)     # Android app (JDK 21, SDK, NDK)
 ./scripts/generate-icons.sh                             # after editing assets/*.svg
 scripts/build-syphon.sh                                 # Syphon.framework → apps/desktop/src-tauri/Frameworks
 scripts/build-ffmpeg.sh <target-triple>                 # LGPL FFmpeg sidecars → apps/desktop/src-tauri/binaries

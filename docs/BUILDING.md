@@ -31,6 +31,8 @@ cargo run -p holycrop-cli -- info
 Run the Tauri CLI from the repository root: it finds `apps/desktop/src-tauri`, and its
 before-dev/build hooks run in `apps/desktop/ui`.
 
+The iPhone and Android apps have their own guide: [MOBILE.md](MOBILE.md).
+
 Quality gates (all enforced in CI):
 
 ```bash

@@ -1,0 +1,70 @@
+# XcodeGen project: run scripts/build-ios.sh, or `xcodegen` here, to create HolyCrop.xcodeproj.
+name: HolyCrop
+options:
+  bundleIdPrefix: com.holycrop
+  deploymentTarget:
+    iOS: "17.0"
+  developmentLanguage: en
+settings:
+  base:
+    MARKETING_VERSION: "0.2.2"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    ARCHS: arm64
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    DEVELOPMENT_TEAM: ""
+targets:
+  HolyCrop:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - Resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.holycrop.mobile
+        PRODUCT_NAME: HolyCrop
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: ../../../crates/holycrop-mobile/include/holycrop_mobile.h
+        LIBRARY_SEARCH_PATHS: ["$(BUILT_PRODUCTS_DIR)/rust"]
+        OTHER_LDFLAGS: ["-lholycrop_mobile", "-lc++"]
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Holy Crop
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [en, es]
+        UILaunchScreen:
+          UIColorName: Background
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: Holy Crop films with the camera and keeps the person you choose in a vertical frame.
+        NSMicrophoneUsageDescription: Holy Crop records sound with your videos.
+        NSPhotoLibraryAddUsageDescription: Holy Crop saves your vertical videos to your photo library.
+        ITSAppUsesNonExemptEncryption: false
+    dependencies:
+      - sdk: CoreML.framework
+      - sdk: Accelerate.framework
+      - sdk: Foundation.framework
+    preBuildScripts:
+      - name: Build Rust engine
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(BUILT_PRODUCTS_DIR)/rust/libholycrop_mobile.a
+        script: |
+          set -e
+          target=aarch64-apple-ios
+          [ "$PLATFORM_NAME" = iphonesimulator ] && target=aarch64-apple-ios-sim
+          profile=debug
+          [ "$CONFIGURATION" = Release ] && profile=release
+          "$SRCROOT/../../../scripts/build-mobile-rust.sh" "$target" "$profile" \
+            "$BUILT_PRODUCTS_DIR/rust/libholycrop_mobile.a"

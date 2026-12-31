@@ -133,6 +133,22 @@ NATIVE = [
         "files": [],
         "spdx": ["Unlicense"],
     },
+    {
+        "name": "AndroidX (Jetpack Compose, CameraX, Activity, Lifecycle) and Kotlin libraries",
+        "version": "see apps/mobile/android/app/build.gradle.kts",
+        "license": "Apache-2.0",
+        "url": "https://github.com/androidx/androidx and https://github.com/JetBrains/kotlin",
+        "use": "Screens and camera access of the Android app.",
+        "files": ["licenses/spdx/Apache-2.0.txt"],
+    },
+    {
+        "name": "LLVM libc++",
+        "version": "Android NDK r28c",
+        "license": "Apache-2.0 WITH LLVM-exception",
+        "url": "https://libcxx.llvm.org",
+        "use": "C++ runtime shipped inside the Android app (libc++_shared.so).",
+        "files": ["licenses/libcxx/LICENSE.TXT"],
+    },
 ]
 
 

@@ -12,7 +12,7 @@ icons_dir="$repo_root/apps/desktop/src-tauri/icons"
 cd "$repo_root"
 
 pnpm exec tauri icon assets/icon.svg --output "$icons_dir"
-# Holy Crop is desktop-only: drop the mobile icon sets `tauri icon` also emits.
+# The phone apps have their own icons (assets/icon-mobile.svg): drop the sets `tauri icon` also emits.
 rm -rf "$icons_dir/android" "$icons_dir/ios"
 
 # Menu-bar template image at 18 pt for @1x, @2x and @3x displays.

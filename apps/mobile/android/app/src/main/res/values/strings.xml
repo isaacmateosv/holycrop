@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Holy Crop</string>
+    <string name="nobody_there">Nobody found there. Tap on a person.</string>
+    <string name="model_first">Get the AI model first, then tap a person.</string>
+    <string name="no_camera">No camera here</string>
+    <string name="camera_failed">The camera did not start</string>
+    <string name="camera_not_allowed">The camera is not allowed</string>
+    <string name="clip_failed">This video could not be opened</string>
+    <string name="allow_camera">Allow the camera in Settings, or open a video from your gallery.</string>
+    <string name="open_instead">Open a video from your gallery instead.</string>
+    <string name="open_settings">Open Settings</string>
+    <string name="no_sound">Recording without sound: the microphone is not allowed.</string>
+    <string name="record_failed">The recording could not start.</string>
+    <string name="sound_lost">Saved without sound: this kind of sound is not supported.</string>
+    <string name="saved">Saved to your gallery</string>
+    <string name="cancelled">Cancelled</string>
+    <string name="save_failed">The video could not be saved.</string>
+    <string name="status_ai_failed">The AI model failed on this picture</string>
+    <string name="status_choice">Following your choice</string>
+    <string name="status_searching">Looking for the person</string>
+    <string name="status_nobody">Nobody in the picture yet</string>
+    <string name="model_failed">The AI model is not ready.</string>
+    <string name="try_again">Try again</string>
+    <string name="exporting">Making your vertical video…</string>
+    <string name="cancel">Cancel</string>
+    <string name="follow_auto">Follow automatically</string>
+    <string name="open_video">Open a video</string>
+    <string name="use_camera">Use the camera</string>
+    <string name="flip_camera">Switch camera</string>
+    <string name="save">Save</string>
+    <string name="save_video">Save the vertical video</string>
+    <string name="record">Record</string>
+    <string name="stop">Stop recording</string>
+    <string name="welcome">Film people. They stay in the picture.</string>
+    <string name="welcome_download">Needs a one-time %1$.1f MB download.</string>
+    <string name="start">Start</string>
+    <string name="without_following">Continue without following</string>
+    <string name="getting_ready">Getting ready…</string>
+    <string name="tap_hint">Tap a person to follow them</string>
+    <string name="following_off">Following is off</string>
+    <string name="turn_on">Turn on</string>
+    <string name="picture_hint">Your video. Tap a person to follow them.</string>
+    <string name="show_all">See everything</string>
+    <string name="show_video">See the video</string>
+    <string name="shape_zoom">Shape and zoom</string>
+    <string name="shape">Shape</string>
+    <string name="zoom">Zoom</string>
+    <string name="watch">Watch</string>
+    <string name="close">Close</string>
+    <string name="no_video_app">No app here can play videos.</string>
+</resources>

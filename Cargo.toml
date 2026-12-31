@@ -4,6 +4,7 @@ members = [
     "crates/holycrop-core",
     "crates/holycrop-outputs",
     "crates/holycrop-cli",
+    "crates/holycrop-mobile",
     "apps/desktop/src-tauri",
 ]
 
